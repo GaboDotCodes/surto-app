@@ -31,6 +31,7 @@ function makeLine(overrides: Partial<IntakeLine> & Pick<IntakeLine, 'id' | 'sess
     draftUnitCost: null,
     draftTaxId: null,
     taxSource: null,
+    aiTaxSuggestion: null,
     alegraSnapshotJson: null,
     alegraSnapshot: null,
     webSuggestionJson: null,

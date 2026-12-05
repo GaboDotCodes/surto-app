@@ -55,6 +55,7 @@ export const intakeLines = sqliteTable(
     draftUnitCost: real('draft_unit_cost'),
     draftTaxId: text('draft_tax_id'),
     taxSource: text('tax_source'),
+    aiTaxSuggestionJson: text('ai_tax_suggestion_json'),
     alegraSnapshotJson: text('alegra_snapshot_json'),
     webSuggestionJson: text('web_suggestion_json'),
     hasMetadataWarning: integer('has_metadata_warning', { mode: 'boolean' })

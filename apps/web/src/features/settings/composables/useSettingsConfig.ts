@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch, type ComputedRef, type Ref } from 'vue'
 import {
   DEFAULT_METADATA_SIMILARITY_THRESHOLD,
+  type AiModelRouting,
   type AlegraPriceList,
   type AlegraTax,
   type AlegraWarehouse,
@@ -42,6 +43,7 @@ export interface SettingsConfigContext {
   alegraSummary: ComputedRef<IntegrationCardSummary>
   searchSummary: ComputedRef<IntegrationCardSummary>
   llmSummary: ComputedRef<IntegrationCardSummary>
+  llmModels: ComputedRef<AiModelRouting | null>
   isAlegraConnected: ComputedRef<boolean>
   isCheckingStatus: ComputedRef<boolean>
   catalogsLoading: ComputedRef<boolean>
@@ -325,6 +327,10 @@ export function useSettingsConfig(): SettingsConfigContext {
     }
   })
 
+  const llmModels = computed<AiModelRouting | null>(
+    () => statusQuery.data.value?.llmModels ?? null,
+  )
+
   const warehouseOptions = computed(() =>
     buildWarehouseOptions(catalogsQuery.data.value?.warehouses ?? [], form.defaultWarehouseId),
   )
@@ -395,6 +401,7 @@ export function useSettingsConfig(): SettingsConfigContext {
     alegraSummary,
     searchSummary,
     llmSummary,
+    llmModels,
     isAlegraConnected,
     isCheckingStatus: computed(() => statusQuery.isFetching.value || catalogsQuery.isFetching.value),
     catalogsLoading: computed(() => catalogsQuery.isPending.value && isAlegraConnected.value),

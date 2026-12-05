@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AiExtractedInvoiceSchema,
+  AiModelRoutingSchema,
+  AiNormalizedWebSuggestionSchema,
+  AiTaxSuggestionSchema,
   AlegraItemSnapshotSchema,
+  AlegraStatusResponseSchema,
   ApiErrorCodeSchema,
   ConfirmInvoiceLineMatchInputSchema,
   CreateIntakeSessionSchema,
@@ -671,5 +676,114 @@ describe('@surto/shared order-intake contracts', () => {
       updatedAt: '2026-12-05T12:00:00.000Z',
     })
     expect(mapping.barcode).toBe('7702057090001')
+  })
+
+  it('validates AI assistant schemas, IntakeLine.aiTaxSuggestion, confirmAiTaxSuggestion, and AlegraStatusResponse.llmModels', () => {
+    const routing = AiModelRoutingSchema.parse({
+      fast: 'gemini-2.5-flash-lite',
+      reasoning: 'gemini-2.5-flash',
+      vision: 'gemini-2.5-pro',
+    })
+    expect(routing.vision).toBe('gemini-2.5-pro')
+
+    const taxSuggestion = AiTaxSuggestionSchema.parse({
+      taxPercent: 0,
+      alegraTaxId: 10,
+      rationale: 'Medicamento de uso humano excluido de IVA según Estatuto Tributario Art. 424',
+      confidence: 'high',
+      modelUsed: 'gemini-2.5-flash',
+      confirmed: false,
+    })
+    expect(taxSuggestion.alegraTaxId).toBe('10')
+    expect(taxSuggestion.confirmed).toBe(false)
+    expect(
+      AiTaxSuggestionSchema.safeParse({ ...taxSuggestion, taxPercent: 12 }).success,
+    ).toBe(false)
+
+    const normalizedWeb = AiNormalizedWebSuggestionSchema.parse({
+      title: 'Dolex Gripa Tabletas Recubiertas',
+      presentation: 'Caja x 12 sobres',
+      description: 'Analgésico antigripal para síntomas del resfriado común',
+      detectedPackHint: {
+        isPack: true,
+        suggestedUnitsPerPack: 12,
+        matchedPhrase: 'caja x 12 sobres',
+        rawTitle: 'DOLEX GRIPA CAJA X 12 SOBRES',
+      },
+    })
+    expect(normalizedWeb.detectedPackHint?.suggestedUnitsPerPack).toBe(12)
+
+    const extractedInvoice = AiExtractedInvoiceSchema.parse({
+      supplierId: '800197268',
+      supplierName: 'DISTRIBUIDORA SAN MIGUEL SAS',
+      invoiceNumber: 'FV-4501',
+      issueDate: '2026-12-05',
+      lines: [
+        {
+          lineNumber: '1',
+          supplierSku: 'DIST-001',
+          gtin: '7702057010001',
+          description: 'Acetaminofén 500mg Caja x 10',
+          invoicedQuantity: '2',
+          unitCost: '18500',
+          taxPercent: '0',
+        },
+      ],
+    })
+    expect(extractedInvoice.lines[0]?.unitCost).toBe(18500)
+    expect(extractedInvoice.lines[0]?.taxPercent).toBe(0)
+
+    const line = IntakeLineSchema.parse({
+      id: 'line-ai-1',
+      sessionId: 'sess-1',
+      barcode: '7702057010001',
+      origin: 'local_draft',
+      alegraItemId: null,
+      alegraLookupStatus: 'no_match',
+      alegraLookupError: null,
+      webEnrichStatus: 'ready',
+      scannedQuantity: 1,
+      syncedQuantity: 0,
+      draftName: 'Acetaminofén 500mg',
+      draftPresentation: 'Caja x 10 tabletas',
+      draftDescription: null,
+      draftSalePrice: 6500,
+      draftUnitCost: null,
+      draftTaxId: '10',
+      taxSource: 'ai_suggested',
+      aiTaxSuggestion: taxSuggestion,
+      alegraSnapshotJson: null,
+      webSuggestionJson: null,
+      hasMetadataWarning: false,
+      approvedChanges: false,
+      detectedPackHintJson: null,
+      packagingRuleId: null,
+      packScanCount: 0,
+      syncStatus: 'pending',
+      syncError: null,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+    })
+    expect(line.aiTaxSuggestion?.taxPercent).toBe(0)
+    expect(line.aiTaxSuggestion?.confirmed).toBe(false)
+
+    const confirmPatch = UpdateIntakeLineSchema.parse({
+      confirmAiTaxSuggestion: true,
+    })
+    expect(confirmPatch.confirmAiTaxSuggestion).toBe(true)
+
+    const statusWithModels = AlegraStatusResponseSchema.parse({
+      connected: true,
+      configured: true,
+      companyName: 'Droguería y Papelería San Miguel',
+      companyId: '1001',
+      error: null,
+      searchProvider: 'none',
+      searchConfigured: false,
+      llmProvider: 'gemini',
+      llmConfigured: true,
+      llmModels: routing,
+    })
+    expect(statusWithModels.llmModels?.reasoning).toBe('gemini-2.5-flash')
   })
 })

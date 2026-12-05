@@ -14,7 +14,10 @@ const {
   isSessionReadonly,
   retryingLineId,
   enrichingLineId,
+  quickTaxOptions,
   updateLineDraft,
+  selectLineTax,
+  confirmAiTaxSuggestion,
   retryLineLookup,
   triggerLineEnrich,
   applySuggestedPrice,
@@ -144,6 +147,51 @@ async function onSaveDraft() {
             <strong>{{ formatCop(selectedLine.invoiceMatch.proratedUnitCost) }}</strong>
           </template>
         </p>
+      </div>
+
+      <div
+        v-if="selectedLine.taxSource === 'ai_suggested' && !selectedLine.aiTaxSuggestion?.confirmed"
+        data-testid="detail-ai-tax-suggestion-card"
+        class="space-y-2 rounded-lg border border-amber-300 bg-amber-50/80 p-3 text-xs text-amber-950"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <BaseBadge tone="warning">Sugerido por IA — confirmar</BaseBadge>
+            <strong v-if="selectedLine.aiTaxSuggestion">
+              IVA {{ selectedLine.aiTaxSuggestion.taxPercent }}%
+            </strong>
+          </div>
+          <BaseButton
+            data-testid="detail-confirm-ai-tax-btn"
+            variant="primary"
+            size="sm"
+            :disabled="isSessionReadonly"
+            @click="confirmAiTaxSuggestion(selectedLine.id)"
+          >
+            Confirmar IVA
+          </BaseButton>
+        </div>
+        <p v-if="selectedLine.aiTaxSuggestion?.rationale" class="text-amber-900">
+          {{ selectedLine.aiTaxSuggestion.rationale }}
+        </p>
+        <div v-if="quickTaxOptions.length > 0" class="flex flex-wrap items-center gap-1.5 pt-1">
+          <span class="text-[11px] font-medium text-amber-900">O cambiar a:</span>
+          <button
+            v-for="tax in quickTaxOptions"
+            :key="tax.id"
+            type="button"
+            :disabled="isSessionReadonly"
+            class="rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors"
+            :class="
+              selectedLine.draftTaxId === tax.id
+                ? 'border-teal-600 bg-teal-600 text-white'
+                : 'border-amber-300 bg-white text-slate-700 hover:bg-amber-100'
+            "
+            @click="selectLineTax(selectedLine.id, tax.id)"
+          >
+            {{ tax.label }}
+          </button>
+        </div>
       </div>
 
       <div

@@ -36,6 +36,7 @@ function makeLine(
     draftUnitCost: null,
     draftTaxId: null,
     taxSource: null,
+    aiTaxSuggestion: null,
     alegraSnapshotJson: null,
     alegraSnapshot: null,
     webSuggestionJson: null,
@@ -226,6 +227,19 @@ function setupLayer1Mocks(initialSession: IntakeSessionDetail) {
     return () => {
       sseHandler = null
     }
+  })
+
+  vi.spyOn(settingsApi, 'getAlegraStatus').mockResolvedValue({
+    connected: true,
+    configured: true,
+    companyName: 'Droguería y Papelería San Miguel',
+    companyId: '1001',
+    error: null,
+    searchProvider: 'none',
+    searchConfigured: false,
+    llmProvider: 'none',
+    llmConfigured: false,
+    llmModels: null,
   })
 
   vi.spyOn(settingsApi, 'getOperationalSettings').mockResolvedValue({

@@ -5,8 +5,14 @@ import BaseCard from '@/components/atoms/BaseCard.vue'
 import StatusIndicator from '@/components/molecules/StatusIndicator.vue'
 import { useSettingsContext } from '../context/settingsContext'
 
-const { alegraSummary, searchSummary, llmSummary, isCheckingStatus, refreshConnections } =
-  useSettingsContext()
+const {
+  alegraSummary,
+  searchSummary,
+  llmSummary,
+  llmModels,
+  isCheckingStatus,
+  refreshConnections,
+} = useSettingsContext()
 </script>
 
 <template>
@@ -38,6 +44,25 @@ const { alegraSummary, searchSummary, llmSummary, isCheckingStatus, refreshConne
         </div>
 
         <StatusIndicator :tone="card.tone" :label="card.headline" :detail="card.detail" />
+
+        <dl
+          v-if="card.title === llmSummary.title && llmModels"
+          data-testid="llm-model-routing"
+          class="mt-1 space-y-1 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-[11px] text-slate-700"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <dt class="font-medium text-slate-500">Rápido:</dt>
+            <dd class="font-mono font-semibold text-slate-900">{{ llmModels.fast }}</dd>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <dt class="font-medium text-slate-500">Razonamiento:</dt>
+            <dd class="font-mono font-semibold text-slate-900">{{ llmModels.reasoning }}</dd>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <dt class="font-medium text-slate-500">Visión:</dt>
+            <dd class="font-mono font-semibold text-slate-900">{{ llmModels.vision }}</dd>
+          </div>
+        </dl>
       </div>
     </div>
   </BaseCard>

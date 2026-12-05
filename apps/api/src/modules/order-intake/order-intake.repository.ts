@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import {
+  AiTaxSuggestionSchema,
   AlegraItemSnapshotSchema,
   DeleteIntakeLineResponseSchema,
   DetectedPackHintSchema,
@@ -9,6 +10,7 @@ import {
   IntakeSessionSummarySchema,
   ScanBarcodeResponseSchema,
   WebSuggestionSchema,
+  type AiTaxSuggestion,
   type AlegraItemSnapshot,
   type CreateIntakeSessionInput,
   type DeleteIntakeLineResponse,
@@ -84,12 +86,24 @@ function parseDetectedPackHint(rawJson: string | null): DetectedPackHint | null 
   }
 }
 
+function parseAiTaxSuggestion(rawJson: string | null): AiTaxSuggestion | null {
+  if (!rawJson) return null
+  try {
+    const parsed = JSON.parse(rawJson) as unknown
+    const result = AiTaxSuggestionSchema.safeParse(parsed)
+    return result.success ? result.data : null
+  } catch {
+    return null
+  }
+}
+
 export function mapIntakeLineRow(
   row: typeof intakeLines.$inferSelect,
   packagingRule: PackagingRule | null = null,
 ): IntakeLine {
   const webSuggestion = parseWebSuggestion(row.webSuggestionJson)
   const detectedPackHint = parseDetectedPackHint(row.detectedPackHintJson)
+  const aiTaxSuggestion = parseAiTaxSuggestion(row.aiTaxSuggestionJson)
 
   return IntakeLineSchema.parse({
     id: row.id,
@@ -109,6 +123,7 @@ export function mapIntakeLineRow(
     draftUnitCost: row.draftUnitCost,
     draftTaxId: row.draftTaxId,
     taxSource: row.taxSource,
+    aiTaxSuggestion,
     alegraSnapshotJson: row.alegraSnapshotJson,
     alegraSnapshot: parseAlegraSnapshot(row.alegraSnapshotJson),
     webSuggestionJson: row.webSuggestionJson,
@@ -550,6 +565,47 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
         return trimmed.length > 0 ? trimmed : null
       }
 
+      const existingAiTax = parseAiTaxSuggestion(existing.aiTaxSuggestionJson)
+      let nextDraftTaxId =
+        input.draftTaxId !== undefined ? input.draftTaxId : existing.draftTaxId
+      let nextTaxSource =
+        input.taxSource !== undefined ? input.taxSource : existing.taxSource
+      let nextAiTaxSuggestionJson = existing.aiTaxSuggestionJson
+
+      if (input.confirmAiTaxSuggestion) {
+        if (existingAiTax) {
+          nextDraftTaxId = nextDraftTaxId ?? existingAiTax.alegraTaxId
+          nextTaxSource = 'manual'
+          nextAiTaxSuggestionJson = JSON.stringify(
+            AiTaxSuggestionSchema.parse({
+              ...existingAiTax,
+              alegraTaxId: nextDraftTaxId,
+              confirmed: true,
+            }),
+          )
+        } else if (nextDraftTaxId) {
+          nextTaxSource = 'manual'
+        }
+      } else if (input.draftTaxId !== undefined) {
+        if (input.draftTaxId === null) {
+          nextTaxSource = input.taxSource !== undefined ? input.taxSource : null
+          nextAiTaxSuggestionJson = null
+        } else {
+          nextTaxSource = input.taxSource !== undefined ? input.taxSource : 'manual'
+          if (existingAiTax) {
+            nextAiTaxSuggestionJson =
+              existingAiTax.alegraTaxId === input.draftTaxId
+                ? JSON.stringify(
+                    AiTaxSuggestionSchema.parse({
+                      ...existingAiTax,
+                      confirmed: true,
+                    }),
+                  )
+                : null
+          }
+        }
+      }
+
       const updated = tx
         .update(intakeLines)
         .set({
@@ -567,8 +623,9 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
             input.draftSalePrice !== undefined ? input.draftSalePrice : existing.draftSalePrice,
           draftUnitCost:
             input.draftUnitCost !== undefined ? input.draftUnitCost : existing.draftUnitCost,
-          draftTaxId: input.draftTaxId !== undefined ? input.draftTaxId : existing.draftTaxId,
-          taxSource: input.taxSource !== undefined ? input.taxSource : existing.taxSource,
+          draftTaxId: nextDraftTaxId,
+          taxSource: nextTaxSource,
+          aiTaxSuggestionJson: nextAiTaxSuggestionJson,
           approvedChanges:
             input.approvedChanges !== undefined ? input.approvedChanges : existing.approvedChanges,
           detectedPackHintJson: input.dismissPackHint ? null : existing.detectedPackHintJson,

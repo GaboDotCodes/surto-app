@@ -1,9 +1,11 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type {
+  AiModelRouting,
   ExecuteSyncBatchInput,
   IntakeLine,
   IntakeSessionDetail,
   InvoiceMatchCandidate,
+  LlmProvider,
   OrderIntakeSyncProgressEvent,
   SupplierInvoice,
   SyncBatch,
@@ -15,7 +17,11 @@ import {
   useRetrySyncBatchMutation,
   useUploadSupplierInvoiceMutation,
 } from '@/queries/useOrderIntakeQueries'
-import { useAlegraCatalogsQuery, useOperationalSettingsQuery } from '@/queries/useSettingsQueries'
+import {
+  useAlegraCatalogsQuery,
+  useAlegraStatusQuery,
+  useOperationalSettingsQuery,
+} from '@/queries/useSettingsQueries'
 
 export type OrderIntakeActiveView = 'scanning' | 'final_review'
 
@@ -37,6 +43,9 @@ export interface UseFinalReviewDeps {
 
 export interface FinalReviewSlice {
   activeView: Ref<OrderIntakeActiveView>
+  aiConfigured: ComputedRef<boolean>
+  llmProvider: ComputedRef<LlmProvider>
+  llmModels: ComputedRef<AiModelRouting | null>
   quickTaxOptions: ComputedRef<QuickTaxOption[]>
   draftLines: ComputedRef<IntakeLine[]>
   existingPendingLines: ComputedRef<IntakeLine[]>
@@ -66,6 +75,7 @@ export interface FinalReviewSlice {
   toggleConfirmReactivate: (lineId: string) => void
   toggleConfirmAmbiguousRetry: (batchId: string) => void
   selectLineTax: (lineId: string, taxId: string | null) => Promise<void>
+  confirmAiTaxSuggestion: (lineId: string) => Promise<void>
   executeSync: () => Promise<void>
   retrySyncBatch: (batchId: string) => Promise<void>
   uploadSupplierInvoice: (file: File) => Promise<void>
@@ -97,8 +107,17 @@ export function useFinalReview({
   const matchingInvoiceLineId = ref<string | null>(null)
 
   const isReviewOpen = computed(() => activeView.value === 'final_review')
+  const alegraStatusQuery = useAlegraStatusQuery(isReviewOpen)
   const settingsQuery = useOperationalSettingsQuery(isReviewOpen)
   const catalogsQuery = useAlegraCatalogsQuery(isReviewOpen)
+
+  const aiConfigured = computed(() => Boolean(alegraStatusQuery.data.value?.llmConfigured))
+  const llmProvider = computed<LlmProvider>(
+    () => alegraStatusQuery.data.value?.llmProvider ?? 'none',
+  )
+  const llmModels = computed<AiModelRouting | null>(
+    () => alegraStatusQuery.data.value?.llmModels ?? null,
+  )
 
   const executeSyncMutation = useExecuteSyncBatchMutation()
   const retrySyncMutation = useRetrySyncBatchMutation()
@@ -268,6 +287,12 @@ export function useFinalReview({
     })
   }
 
+  const confirmAiTaxSuggestion = async (lineId: string) => {
+    await updateLineDraft(lineId, {
+      confirmAiTaxSuggestion: true,
+    })
+  }
+
   const executeSync = async () => {
     const session = activeSession.value
     if (!session || isSessionReadonly.value) return
@@ -413,6 +438,9 @@ export function useFinalReview({
 
   return {
     activeView,
+    aiConfigured,
+    llmProvider,
+    llmModels,
     quickTaxOptions,
     draftLines,
     existingPendingLines,
@@ -442,6 +470,7 @@ export function useFinalReview({
     toggleConfirmReactivate,
     toggleConfirmAmbiguousRetry,
     selectLineTax,
+    confirmAiTaxSuggestion,
     executeSync,
     retrySyncBatch,
     uploadSupplierInvoice,
