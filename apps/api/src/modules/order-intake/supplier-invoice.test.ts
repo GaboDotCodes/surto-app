@@ -13,6 +13,7 @@ import {
 } from '@surto/shared'
 import { createAppRuntime, type AppRuntime } from '../../app.js'
 import { loadEnv } from '../../config/env.js'
+import { FakeAiAdapter } from '../../core/ai/fake-ai.adapter.js'
 import { FakeAlegraAdapter } from '../../core/alegra/fake-alegra.adapter.js'
 import { FakeProductLookupAdapter } from '../../core/lookup/fake-lookup.adapter.js'
 import { createDatabase, type DatabaseClient } from '../../db/client.js'
@@ -830,6 +831,8 @@ describe('Seam 1 — Factura de Proveedor XML UBL 2.1 DIAN, Mapeo de SKU y Conci
       matchedCount: 3,
       discrepancyCount: 3, // shortage + excess + unmatched_invoice
       unmatchedInvoiceLinesCount: 1,
+      unmatchedScannedLinesCount: 0,
+      unmatchedScannedLines: [],
       hasDiscrepancies: true,
     })
 
@@ -854,5 +857,206 @@ describe('Seam 1 — Factura de Proveedor XML UBL 2.1 DIAN, Mapeo de SKU y Conci
       scannedComparableQuantity: 0,
       quantityDifference: -6,
     })
+  })
+
+  it('reports unmatched_scan discrepancies when extra scanned Líneas de Ingreso are not on the Factura de Proveedor', async () => {
+    const { app, worker } = setupHarness({ alegraItems: [] })
+    await configureDefaultTaxes(app)
+    const session = await createSession(app, 'Conciliación Sobrantes Sin Facturar')
+
+    const billedBarcode = '7702057091001'
+    const unbilledBarcode = '7702057091002'
+
+    const scanBilled = ScanBarcodeResponseSchema.parse(
+      await (
+        await app.request(`/api/addons/order-intake/sessions/${session.id}/scan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ barcode: billedBarcode }),
+        })
+      ).json(),
+    )
+    const scanUnbilled = ScanBarcodeResponseSchema.parse(
+      await (
+        await app.request(`/api/addons/order-intake/sessions/${session.id}/scan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ barcode: unbilledBarcode }),
+        })
+      ).json(),
+    )
+    await worker.waitForIdle()
+
+    await app.request(
+      `/api/addons/order-intake/sessions/${session.id}/lines/${scanUnbilled.line.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftName: 'Producto Extra Sin Factura', scannedQuantity: 3 }),
+      },
+    )
+
+    const invoiceXml = buildDianInvoiceXml({
+      invoiceNumber: 'FE-UNBILLED-01',
+      supplierNit: '800555999',
+      supplierName: 'PROVEEDOR EXTRA SAS',
+      lines: [
+        {
+          id: '1',
+          quantity: 1,
+          unitCost: 5000,
+          taxPercent: 0,
+          description: 'Producto Facturado',
+          gtin: billedBarcode,
+        },
+      ],
+    })
+
+    const uploadRes = await uploadInvoiceFile(
+      app,
+      session.id,
+      'fe-unbilled-01.xml',
+      invoiceXml,
+      'application/xml',
+    )
+    expect(uploadRes.status).toBe(201)
+    const invoice = SupplierInvoiceSchema.parse(await uploadRes.json())
+
+    expect(scanBilled.line.barcode).toBe(billedBarcode)
+    expect(invoice.reconciliation).toEqual({
+      totalInvoiceLines: 1,
+      matchedCount: 1,
+      discrepancyCount: 1,
+      unmatchedInvoiceLinesCount: 0,
+      unmatchedScannedLinesCount: 1,
+      unmatchedScannedLines: [
+        {
+          intakeLineId: scanUnbilled.line.id,
+          barcode: unbilledBarcode,
+          name: 'Producto Extra Sin Factura',
+          scannedQuantity: 3,
+        },
+      ],
+      hasDiscrepancies: true,
+    })
+  })
+
+  it('clears stale AI tax suggestion and sets taxSource=invoice with draftTaxId=null when invoice line has unmapped 0% IVA', async () => {
+    const dbClient = createDatabase(':memory:')
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      DATABASE_PATH: ':memory:',
+      SEARCH_PROVIDER: 'none',
+    })
+    const alegraPort = new FakeAlegraAdapter({ items: [] })
+    const barcode = '7702057092001'
+    const lookupPort = new FakeProductLookupAdapter({
+      suggestions: {
+        [barcode]: {
+          barcode,
+          title: 'Medicamento Exento 0%',
+          presentation: 'Caja x 10',
+          description: 'Producto farmacéutico',
+          imageUrl: null,
+          averagePriceCop: 12000,
+          minPriceCop: 12000,
+          maxPriceCop: 12000,
+          sourceCount: 1,
+          sources: [],
+          provider: 'fake',
+          detectedPackHint: null,
+          fetchedAt: '2026-12-05T12:00:00.000Z',
+        },
+      },
+    })
+    const aiAssistantPort = new FakeAiAdapter({
+      provider: 'gemini',
+      taxByBarcode: {
+        [barcode]: {
+          taxPercent: 19,
+          rationale: 'Sugerencia errónea IA 19%',
+          confidence: 'medium',
+        },
+      },
+    })
+    const runtime = createAppRuntime({
+      dbClient,
+      env,
+      alegraPort,
+      productLookupPort: lookupPort,
+      aiAssistantPort,
+    })
+    resources.push({ runtime, dbClient })
+
+    const { app, worker } = runtime
+
+    // Configure taxNineteenId = '3', but leave taxZeroId = null (unmapped 0% IVA!)
+    await app.request('/api/settings/defaults', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        defaultWarehouseId: '1',
+        defaultPriceListId: '1',
+        taxZeroId: null,
+        taxFiveId: '2',
+        taxNineteenId: '3',
+        metadataSimilarityThreshold: 0.45,
+      }),
+    })
+
+    const session = await createSession(app, 'IVA 0% sin mapear')
+    const scan = ScanBarcodeResponseSchema.parse(
+      await (
+        await app.request(`/api/addons/order-intake/sessions/${session.id}/scan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ barcode }),
+        })
+      ).json(),
+    )
+    await worker.waitForIdle()
+
+    // Confirm AI suggested 19% IVA first
+    const beforeDetail = IntakeSessionDetailSchema.parse(
+      await (await app.request(`/api/addons/order-intake/sessions/${session.id}`)).json(),
+    )
+    const beforeLine = beforeDetail.lines.find((l) => l.id === scan.line.id)!
+    expect(beforeLine.draftTaxId).toBe('3')
+    expect(beforeLine.taxSource).toBe('ai_suggested')
+    expect(beforeLine.aiTaxSuggestion).not.toBeNull()
+
+    // Upload invoice with 0% IVA (unmapped because taxZeroId is null)
+    const invoiceXml = buildDianInvoiceXml({
+      invoiceNumber: 'FE-EXENTO-01',
+      supplierNit: '800555888',
+      supplierName: 'DROGUERÍA EXENTA SAS',
+      lines: [
+        {
+          id: '1',
+          quantity: 1,
+          unitCost: 7500,
+          taxPercent: 0,
+          description: 'Medicamento Exento 0%',
+          gtin: barcode,
+        },
+      ],
+    })
+    const uploadRes = await uploadInvoiceFile(
+      app,
+      session.id,
+      'fe-exento-01.xml',
+      invoiceXml,
+      'application/xml',
+    )
+    expect(uploadRes.status).toBe(201)
+
+    const afterDetail = IntakeSessionDetailSchema.parse(
+      await (await app.request(`/api/addons/order-intake/sessions/${session.id}`)).json(),
+    )
+    const afterLine = afterDetail.lines.find((l) => l.id === scan.line.id)!
+    expect(afterLine.draftUnitCost).toBe(7500)
+    expect(afterLine.taxSource).toBe('invoice')
+    expect(afterLine.draftTaxId).toBeNull()
+    expect(afterLine.aiTaxSuggestion).toBeNull()
   })
 })

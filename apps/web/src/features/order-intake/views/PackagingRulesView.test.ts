@@ -15,6 +15,7 @@ import type {
 } from '@surto/shared'
 import * as orderIntakeApi from '@/api/orderIntakeApi'
 import * as settingsApi from '@/api/settingsApi'
+import { installFakeEventSource } from '@/test-utils/fakeEventSource'
 import OrderIntakeView from './OrderIntakeView.vue'
 
 function makeLine(
@@ -84,7 +85,7 @@ function fireHardwareScan(barcode: string) {
 
 function setupLayer1Mocks(initialSession: IntakeSessionDetail) {
   let currentSession = structuredClone(initialSession)
-  let sseHandler: ((event: OrderIntakeSseEvent) => void) | null = null
+  const eventSource = installFakeEventSource()
 
   const toSummary = (detail: IntakeSessionDetail): IntakeSessionSummary => ({
     id: detail.id,
@@ -221,13 +222,7 @@ function setupLayer1Mocks(initialSession: IntakeSessionDetail) {
       },
     )
 
-  vi.spyOn(orderIntakeApi, 'subscribeToSessionEvents').mockImplementation((_sessionId, handlers) => {
-    sseHandler = handlers.onEvent
-    handlers.onStatusChange?.('connected')
-    return () => {
-      sseHandler = null
-    }
-  })
+  // EventSource is stubbed via installFakeEventSource() above
 
   vi.spyOn(settingsApi, 'getAlegraStatus').mockResolvedValue({
     connected: true,
@@ -265,7 +260,7 @@ function setupLayer1Mocks(initialSession: IntakeSessionDetail) {
     scanSpy,
     updateLineSpy,
     linkPackSpy,
-    emitSseEvent: (event: OrderIntakeSseEvent) => sseHandler?.(event),
+    emitSseEvent: (event: OrderIntakeSseEvent) => eventSource.emitEvent(currentSession.id, event),
   }
 }
 
@@ -301,6 +296,7 @@ describe('Seam 2 — Empaques Contenedores y Reglas de Empaque UI (Modo Asistido
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     document.body.innerHTML = ''
   })

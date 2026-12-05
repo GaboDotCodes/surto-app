@@ -5,22 +5,24 @@ import {
   AlegraItemSnapshotSchema,
   DEFAULT_METADATA_SIMILARITY_THRESHOLD,
   WebSuggestionSchema,
-  type AlegraItem,
-  type AlegraItemSnapshot,
   type DianTaxPercent,
   type IntakeLine,
   type OperationalSettings,
   type WebSuggestion,
 } from '@surto/shared'
+import { NoneAiAdapter, type AiAssistantPort } from '../../core/ai/ai-assistant.port.js'
+import type { AlegraPort } from '../../core/alegra/alegra.port.js'
+import type { SessionEventBus } from '../../core/events/session-event-bus.js'
+import {
+  NoneProductLookupAdapter,
+  type ProductLookupPort,
+} from '../../core/lookup/product-lookup.port.js'
+import { evaluateMetadataWarning } from '../../core/lookup/title-similarity.js'
 import type { DatabaseClient } from '../../db/client.js'
 import { backgroundJobs, intakeLines, intakeSessions, packagingRules } from '../../db/schema.js'
-import { mapIntakeLineRow } from '../../modules/order-intake/order-intake.repository.js'
-import { loadPackagingRuleById } from '../../modules/order-intake/packaging-rules.service.js'
-import { NoneAiAdapter, type AiAssistantPort } from '../ai/ai-assistant.port.js'
-import type { AlegraPort } from '../alegra/alegra.port.js'
-import type { SessionEventBus } from '../events/session-event-bus.js'
-import { NoneProductLookupAdapter, type ProductLookupPort } from '../lookup/product-lookup.port.js'
-import { evaluateMetadataWarning } from '../lookup/title-similarity.js'
+import { toAlegraSnapshot } from './alegra-snapshot.js'
+import { mapIntakeLineRow } from './order-intake.repository.js'
+import { loadPackagingRuleById } from './packaging-rules.service.js'
 
 export type BackgroundJobType = 'alegra_lookup' | 'web_enrich'
 
@@ -47,20 +49,11 @@ interface ClaimedJob {
   sessionId: string
   lineId: string
   barcode: string
-  jobType: string
+  jobType: BackgroundJobType
 }
 
-function toAlegraSnapshot(item: AlegraItem): AlegraItemSnapshot {
-  return AlegraItemSnapshotSchema.parse({
-    name: item.name,
-    description: item.description ?? null,
-    price: item.price,
-    unitCost: item.inventory?.unitCost ?? null,
-    taxes: item.tax,
-    status: item.status,
-    warehouses: item.inventory?.warehouses ?? [],
-    availableQuantity: item.inventory?.availableQuantity ?? null,
-  })
+function isBackgroundJobType(value: string): value is BackgroundJobType {
+  return value === 'alegra_lookup' || value === 'web_enrich'
 }
 
 function toSafeErrorMessage(error: unknown, fallback = 'Error al consultar Alegra'): string {
@@ -235,6 +228,18 @@ export function createIntakeWorker({
       if (!candidate) return null
 
       const now = new Date().toISOString()
+      if (!isBackgroundJobType(candidate.jobType)) {
+        tx.update(backgroundJobs)
+          .set({
+            status: 'failed',
+            lastError: `Tipo de trabajo desconocido: ${candidate.jobType}`,
+            updatedAt: now,
+          })
+          .where(eq(backgroundJobs.id, candidate.id))
+          .run()
+        return null
+      }
+
       tx.update(backgroundJobs)
         .set({
           status: 'running',
@@ -244,7 +249,10 @@ export function createIntakeWorker({
         .where(eq(backgroundJobs.id, candidate.id))
         .run()
 
-      return candidate
+      return {
+        ...candidate,
+        jobType: candidate.jobType,
+      }
     })
   }
 

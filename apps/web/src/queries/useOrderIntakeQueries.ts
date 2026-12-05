@@ -22,9 +22,11 @@ import {
   deleteIntakeLine,
   executeSyncBatch,
   getIntakeSession,
+  getSessionEventsUrl,
   linkPackagingRule,
   listIntakeSessions,
   listPackagingRules,
+  parseOrderIntakeSseEvent,
   retryIntakeLineLookup,
   retrySyncBatch,
   scanIntakeBarcode,
@@ -414,6 +416,8 @@ export function useOrderIntakeCacheSync() {
   }
 
   return {
+    getEventsUrl: getSessionEventsUrl,
+    parseEvent: parseOrderIntakeSseEvent,
     applyLineUpdate,
     applySyncProgress,
     applyInvoiceMatched,

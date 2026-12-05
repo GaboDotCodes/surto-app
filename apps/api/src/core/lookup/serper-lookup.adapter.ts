@@ -1,4 +1,5 @@
 import { WebSuggestionSchema, type PriceSource, type WebSuggestion } from '@surto/shared'
+import { cleanRetailTitle, extractStoreFromUrl, normalizeHttpUrl } from './lookup-utils.js'
 import { detectPackHint, extractPresentationFromText } from './pack-detector.js'
 import { aggregateCopPrices, extractCopPrices, parseSingleCopPrice } from './price-parser.js'
 import { ProductLookupError, type ProductLookupPort } from './product-lookup.port.js'
@@ -26,36 +27,6 @@ interface SerperOrganicItem {
   link?: unknown
   snippet?: unknown
   imageUrl?: unknown
-}
-
-function cleanRetailTitle(raw: string): string {
-  return raw
-    .replace(/\s+[|–—-]\s+(?:Farmatodo|Cruz Verde|La Rebaja|Éxito|Exito|Panamericana|Locatel|Droguer[ií]as?\s+Cafam|Mercado\s*Libre|Falabella).*$/i, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 150)
-}
-
-function extractStoreFromUrl(url: string | null | undefined): string {
-  if (!url) return 'Web Colombia'
-  try {
-    const hostname = new URL(url).hostname.replace(/^www\./i, '')
-    return hostname || 'Web Colombia'
-  } catch {
-    return 'Web Colombia'
-  }
-}
-
-function normalizeHttpUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  try {
-    const parsed = new URL(trimmed)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
-  } catch {
-    return null
-  }
 }
 
 export class SerperLookupAdapter implements ProductLookupPort {

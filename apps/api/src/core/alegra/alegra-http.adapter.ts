@@ -281,10 +281,6 @@ export class AlegraHttpAdapter implements AlegraPort {
             await this.sleepImpl(this.computeBackoffMs(attempt))
             continue
           }
-          if (attempt < this.maxRetries) {
-            await this.sleepImpl(this.computeBackoffMs(attempt))
-            continue
-          }
           throw new AlegraUpstreamError(503, 'No se pudo establecer conexión de red con Alegra')
         }
 
@@ -324,7 +320,7 @@ export class AlegraHttpAdapter implements AlegraPort {
         }
 
         if (response.status >= 500) {
-          if (attempt < this.maxRetries) {
+          if (method === 'GET' && attempt < this.maxRetries) {
             await this.sleepImpl(this.computeBackoffMs(attempt))
             continue
           }

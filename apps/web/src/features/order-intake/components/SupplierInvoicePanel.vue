@@ -9,6 +9,7 @@ import type {
 import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
+import { formatCop } from '@/utils/formatters'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
 
 const {
@@ -39,17 +40,6 @@ const panelTitle = computed(() =>
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const rememberMappingByLine = reactive<Record<string, boolean>>({})
-
-const copFormatter = new Intl.NumberFormat('es-CO', {
-  style: 'currency',
-  currency: 'COP',
-  maximumFractionDigits: 0,
-})
-
-function formatCop(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return 'Sin definir'
-  return copFormatter.format(value)
-}
 
 function getRememberMapping(intakeLineId: string): boolean {
   if (rememberMappingByLine[intakeLineId] === undefined) {
@@ -302,6 +292,10 @@ async function onConfirmCandidate(intakeLineId: string, candidate: InvoiceMatchC
                 ({{ supplierInvoice.reconciliation.unmatchedInvoiceLinesCount }} Línea(s) de Factura
                 sin cruce)
               </template>
+              <template v-if="supplierInvoice.reconciliation.unmatchedScannedLinesCount > 0">
+                ({{ supplierInvoice.reconciliation.unmatchedScannedLinesCount }} producto(s)
+                escaneado(s) sin línea en factura)
+              </template>
               .
             </template>
             <template v-else>
@@ -309,6 +303,43 @@ async function onConfirmCandidate(intakeLineId: string, candidate: InvoiceMatchC
               escaneadas.
             </template>
           </p>
+        </div>
+
+        <!-- Productos escaneados sin línea en la Factura de Proveedor (unmatched_scan) -->
+        <div
+          v-if="supplierInvoice.reconciliation.unmatchedScannedLinesCount > 0"
+          data-testid="unmatched-scanned-lines-alert"
+          class="space-y-2 rounded-lg border border-rose-300 bg-rose-50/70 p-3 text-xs text-rose-950"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="font-semibold">
+              Productos escaneados sin línea en la Factura de Proveedor ({{
+                supplierInvoice.reconciliation.unmatchedScannedLinesCount
+              }})
+            </p>
+            <BaseBadge tone="danger">Sin línea en factura</BaseBadge>
+          </div>
+          <p class="text-[11px] text-rose-900">
+            Estas <strong>Líneas de Ingreso</strong> fueron escaneadas en mostrador pero no tienen
+            una <strong>Línea de Factura</strong> vinculada. Verifica si corresponden a mercancía
+            extra sin facturar o vincula una sugerencia de cruce abajo.
+          </p>
+          <ul class="divide-y divide-rose-200/70 rounded-md border border-rose-200 bg-white">
+            <li
+              v-for="extra in supplierInvoice.reconciliation.unmatchedScannedLines"
+              :key="extra.intakeLineId"
+              :data-testid="`unmatched-scan-item-${extra.intakeLineId}`"
+              class="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono font-semibold text-slate-900">{{ extra.barcode }}</span>
+                <span class="font-medium text-slate-800">
+                  {{ extra.name || 'Producto sin nombre' }}
+                </span>
+              </div>
+              <BaseBadge tone="warning">Escaneadas: {{ extra.scannedQuantity }} uds.</BaseBadge>
+            </li>
+          </ul>
         </div>
 
         <!-- Tabla de Líneas de Factura -->

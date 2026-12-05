@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { RouterView } from 'vue-router'
 import BaseBadge from '@/components/atoms/BaseBadge.vue'
-import AddonSidebar from '@/components/organisms/AddonSidebar.vue'
 import AppShellTemplate from '@/components/templates/AppShellTemplate.vue'
+import AddonSidebar from '../components/AddonSidebar.vue'
 import { useAppShell } from '../composables/useAppShell'
 import { provideAppShellContext } from '../context/appShellContext'
 

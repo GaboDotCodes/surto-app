@@ -1,7 +1,6 @@
-import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { UpdateOperationalSettingsSchema } from '@surto/shared'
-import { ApiError } from '../../core/http/error-handler.js'
+import { validate } from '../../core/http/validate.js'
 import type { SettingsService } from './settings.service.js'
 
 export interface SettingsRoutesDeps {
@@ -22,22 +21,9 @@ export function createSettingsRoutes({ settingsService }: SettingsRoutesDeps) {
       const settings = settingsService.getOperationalSettings()
       return c.json(settings, 200)
     })
-    .put(
-      '/defaults',
-      zValidator('json', UpdateOperationalSettingsSchema, (result) => {
-        if (!result.success) {
-          throw new ApiError(
-            400,
-            'VALIDATION_ERROR',
-            'Los datos de configuración operativa no son válidos',
-            result.error.flatten(),
-          )
-        }
-      }),
-      (c) => {
-        const input = c.req.valid('json')
-        const saved = settingsService.updateOperationalSettings(input)
-        return c.json(saved, 200)
-      },
-    )
+    .put('/defaults', validate('json', UpdateOperationalSettingsSchema), (c) => {
+      const input = c.req.valid('json')
+      const saved = settingsService.updateOperationalSettings(input)
+      return c.json(saved, 200)
+    })
 }

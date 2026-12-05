@@ -6,7 +6,6 @@ import {
   IntakeSessionListResponseSchema,
   IntakeSessionSummarySchema,
   LinkPackagingRuleResponseSchema,
-  ORDER_INTAKE_SSE_EVENT_TYPES,
   OrderIntakeSseEventSchema,
   PackagingRuleListResponseSchema,
   ScanBarcodeResponseSchema,
@@ -29,7 +28,6 @@ import {
   type RetrySyncBatchInput,
   type ScanBarcodeInput,
   type ScanBarcodeResponse,
-  type SseConnectionStatus,
   type SupplierInvoice,
   type SupplierSkuMappingListResponse,
   type SyncBatch,
@@ -39,13 +37,6 @@ import {
 import { httpClient } from './httpClient'
 
 const BASE_PATH = '/addons/order-intake'
-const SSE_FALLBACK_RECONNECT_MS = 2_000
-
-export interface SessionEventsHandlers {
-  onEvent: (event: OrderIntakeSseEvent) => void
-  onReconnect?: () => void
-  onStatusChange?: (status: SseConnectionStatus) => void
-}
 
 export async function listIntakeSessions(): Promise<IntakeSessionListResponse> {
   const response = await httpClient.get<unknown>(`${BASE_PATH}/sessions`)
@@ -194,102 +185,17 @@ export async function retrySyncBatch(
   return SyncBatchSchema.parse(response.data)
 }
 
-export function subscribeToSessionEvents(
-  sessionId: string,
-  handlers: SessionEventsHandlers,
-): () => void {
-  if (typeof EventSource === 'undefined') {
-    handlers.onStatusChange?.('disconnected')
-    return () => {}
-  }
-
+export function getSessionEventsUrl(sessionId: string): string {
   const baseUrl = (httpClient.defaults.baseURL ?? '/api').replace(/\/+$/, '')
-  const url = `${baseUrl}${BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/events`
+  return `${baseUrl}${BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/events`
+}
 
-  let closed = false
-  let hasConnectedOnce = false
-  let needsReconnectResync = false
-  let source: EventSource | null = null
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-
-  const parseAndDispatch = (rawData: string) => {
-    try {
-      const json = JSON.parse(rawData) as unknown
-      const parsed = OrderIntakeSseEventSchema.safeParse(json)
-      if (parsed.success) {
-        handlers.onEvent(parsed.data)
-      }
-    } catch {
-      // Ignore malformed SSE frames
-    }
-  }
-
-  const cleanupSource = () => {
-    if (!source) return
-    source.close()
-    source = null
-  }
-
-  const connect = () => {
-    if (closed) return
-    cleanupSource()
-    handlers.onStatusChange?.(hasConnectedOnce ? 'reconnecting' : 'connecting')
-
-    const nextSource = new EventSource(url)
-    source = nextSource
-
-    const onTypedMessage = (event: Event) => {
-      if (closed) return
-      const messageEvent = event as MessageEvent<string>
-      if (typeof messageEvent.data === 'string') {
-        parseAndDispatch(messageEvent.data)
-      }
-    }
-
-    for (const eventType of ORDER_INTAKE_SSE_EVENT_TYPES) {
-      nextSource.addEventListener(eventType, onTypedMessage)
-    }
-    nextSource.onmessage = onTypedMessage
-
-    nextSource.onopen = () => {
-      if (closed) return
-      const isReconnect = hasConnectedOnce && needsReconnectResync
-      hasConnectedOnce = true
-      needsReconnectResync = false
-      handlers.onStatusChange?.('connected')
-      if (isReconnect) {
-        handlers.onReconnect?.()
-      }
-    }
-
-    nextSource.onerror = () => {
-      if (closed) return
-      if (hasConnectedOnce) {
-        needsReconnectResync = true
-      }
-      handlers.onStatusChange?.('reconnecting')
-
-      if (nextSource.readyState === EventSource.CLOSED) {
-        cleanupSource()
-        if (!reconnectTimer) {
-          reconnectTimer = setTimeout(() => {
-            reconnectTimer = null
-            connect()
-          }, SSE_FALLBACK_RECONNECT_MS)
-        }
-      }
-    }
-  }
-
-  connect()
-
-  return () => {
-    closed = true
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
-    }
-    cleanupSource()
-    handlers.onStatusChange?.('disconnected')
+export function parseOrderIntakeSseEvent(raw: string): OrderIntakeSseEvent | null {
+  try {
+    const json = JSON.parse(raw) as unknown
+    const parsed = OrderIntakeSseEventSchema.safeParse(json)
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
   }
 }

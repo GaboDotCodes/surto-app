@@ -11,6 +11,7 @@ import type {
 } from '@surto/shared'
 import * as orderIntakeApi from '@/api/orderIntakeApi'
 import * as settingsApi from '@/api/settingsApi'
+import { installFakeEventSource } from '@/test-utils/fakeEventSource'
 import OrderIntakeView from './OrderIntakeView.vue'
 
 function makeLine(
@@ -83,12 +84,7 @@ function setupLayer1Mocks(
     structuredClone(currentSession),
   )
 
-  vi.spyOn(orderIntakeApi, 'subscribeToSessionEvents').mockImplementation((_sessionId, handlers) => {
-    handlers.onStatusChange?.('connected')
-    return () => {
-      handlers.onStatusChange?.('disconnected')
-    }
-  })
+  installFakeEventSource()
 
   const uploadInvoiceSpy = vi
     .spyOn(orderIntakeApi, 'uploadSupplierInvoice')
@@ -228,6 +224,7 @@ describe('Seam 2 — Factura de Proveedor XML DIAN y Conciliación en Revisión 
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -331,6 +328,8 @@ describe('Seam 2 — Factura de Proveedor XML DIAN y Conciliación en Revisión 
         matchedCount: 1,
         discrepancyCount: 2,
         unmatchedInvoiceLinesCount: 1,
+        unmatchedScannedLinesCount: 0,
+        unmatchedScannedLines: [],
         hasDiscrepancies: true,
       },
       createdAt: now,
@@ -469,10 +468,7 @@ describe('Seam 2 — Factura de Proveedor XML DIAN y Conciliación en Revisión 
       ],
     })
     vi.spyOn(orderIntakeApi, 'getIntakeSession').mockResolvedValue(initialSession)
-    vi.spyOn(orderIntakeApi, 'subscribeToSessionEvents').mockImplementation((_id, handlers) => {
-      handlers.onStatusChange?.('connected')
-      return () => {}
-    })
+    installFakeEventSource()
     vi.spyOn(orderIntakeApi, 'uploadSupplierInvoice').mockRejectedValue({
       response: {
         data: {
@@ -530,6 +526,109 @@ describe('Seam 2 — Factura de Proveedor XML DIAN y Conciliación en Revisión 
     expect(wrapper.get('[data-testid="supplier-invoice-error-banner"]').text()).toContain(
       'proveedor de IA',
     )
+
+    wrapper.unmount()
+  })
+
+  it('renders an explicit alert list when extra unbilled scanned lines exist (unmatched_scan)', async () => {
+    const now = '2026-12-05T12:00:00.000Z'
+    const billedLine = makeLine({
+      id: 'line-billed',
+      sessionId: 'sess-unmatched-scan',
+      barcode: '7702057091001',
+      scannedQuantity: 2,
+      draftName: 'Producto Facturado',
+    })
+    const extraLine = makeLine({
+      id: 'line-extra',
+      sessionId: 'sess-unmatched-scan',
+      barcode: '7702057091002',
+      scannedQuantity: 3,
+      draftName: 'Producto Extra Sin Facturar',
+    })
+
+    const invoice: SupplierInvoice = {
+      id: 'inv-unmatched-scan',
+      sessionId: 'sess-unmatched-scan',
+      sourceType: 'xml',
+      fileName: 'factura-extra.xml',
+      supplierId: '800555999',
+      supplierName: 'PROVEEDOR TEST SAS',
+      invoiceNumber: 'FE-777',
+      issueDate: '2026-12-05',
+      lines: [
+        {
+          id: 'inv-line-billed',
+          invoiceId: 'inv-unmatched-scan',
+          lineNumber: '1',
+          supplierSku: 'SKU-1',
+          gtin: '7702057091001',
+          description: 'Producto Facturado',
+          invoicedQuantity: 2,
+          unitCost: 5000,
+          taxPercent: 0,
+          matchedIntakeLineId: 'line-billed',
+          matchType: 'exact',
+          proratedUnitCost: 5000,
+          appliedUnitsPerPack: 1,
+          reconciliationStatus: 'matched',
+          scannedComparableQuantity: 2,
+          quantityDifference: 0,
+        },
+      ],
+      reconciliation: {
+        totalInvoiceLines: 1,
+        matchedCount: 1,
+        discrepancyCount: 1,
+        unmatchedInvoiceLinesCount: 0,
+        unmatchedScannedLinesCount: 1,
+        unmatchedScannedLines: [
+          {
+            intakeLineId: 'line-extra',
+            barcode: '7702057091002',
+            name: 'Producto Extra Sin Facturar',
+            scannedQuantity: 3,
+          },
+        ],
+        hasDiscrepancies: true,
+      },
+      createdAt: now,
+      updatedAt: now,
+    }
+
+    const session: IntakeSessionDetail = {
+      id: 'sess-unmatched-scan',
+      label: 'Pedido con Sobrante Sin Factura',
+      status: 'open',
+      mode: 'auto',
+      enrichExistingEnabled: false,
+      lineCount: 2,
+      totalUnits: 5,
+      createdAt: now,
+      updatedAt: now,
+      lines: [billedLine, extraLine],
+      syncBatches: [],
+      supplierInvoice: invoice,
+      invoiceMatchSuggestions: {},
+    }
+
+    setupLayer1Mocks(session, {
+      invoice,
+      updatedLines: [billedLine, extraLine],
+      suggestions: {},
+    })
+
+    const wrapper = mountOrderIntakeView()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="open-final-review-btn"]').trigger('click')
+    await flushPromises()
+
+    const alertList = wrapper.find('[data-testid="unmatched-scanned-lines-alert"]')
+    expect(alertList.exists()).toBe(true)
+    expect(alertList.text()).toContain('7702057091002')
+    expect(alertList.text()).toContain('Producto Extra Sin Facturar')
+    expect(alertList.text()).toContain('3')
 
     wrapper.unmount()
   })

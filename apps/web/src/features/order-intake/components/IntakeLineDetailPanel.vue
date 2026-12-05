@@ -4,6 +4,7 @@ import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
 import BaseInput from '@/components/atoms/BaseInput.vue'
+import { formatCop, parseOptionalNumber, resolveAlegraDisplayPrice } from '@/utils/formatters'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
 import IntakeLineLookupBadges from './IntakeLineLookupBadges.vue'
 import PackagingRulePanel from './PackagingRulePanel.vue'
@@ -14,6 +15,7 @@ const {
   isSessionReadonly,
   retryingLineId,
   enrichingLineId,
+  defaultPriceListId,
   quickTaxOptions,
   updateLineDraft,
   selectLineTax,
@@ -23,17 +25,6 @@ const {
   applySuggestedPrice,
   applyWebMetadata,
 } = useOrderIntakeContext()
-
-const copFormatter = new Intl.NumberFormat('es-CO', {
-  style: 'currency',
-  currency: 'COP',
-  maximumFractionDigits: 0,
-})
-
-function formatCop(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return 'Sin definir'
-  return copFormatter.format(value)
-}
 
 const draftName = ref('')
 const draftPresentation = ref('')
@@ -74,13 +65,6 @@ watch(
   },
   { immediate: true },
 )
-
-function parseOptionalNumber(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  const num = Number(trimmed)
-  return Number.isFinite(num) && num >= 0 ? num : null
-}
 
 async function onSaveDraft() {
   if (!selectedLine.value || isSessionReadonly.value) return
@@ -232,7 +216,7 @@ async function onSaveDraft() {
               Precio vigente
             </span>
             <span class="font-semibold text-slate-900">
-              {{ formatCop(selectedLine.alegraSnapshot.price[0]?.price) }}
+              {{ formatCop(resolveAlegraDisplayPrice(selectedLine.alegraSnapshot, defaultPriceListId)) }}
             </span>
           </div>
           <div>
@@ -263,6 +247,7 @@ async function onSaveDraft() {
       <WebSuggestionCard
         v-if="selectedLine.alegraLookupStatus !== 'pending'"
         :line="selectedLine"
+        :default-price-list-id="defaultPriceListId"
         :readonly="isSessionReadonly"
         :enriching="enrichingLineId === selectedLine.id"
         @enrich="triggerLineEnrich(selectedLine.id)"
@@ -319,6 +304,34 @@ async function onSaveDraft() {
           placeholder="Ej. 4200"
           :disabled="isSessionReadonly"
         />
+      </div>
+
+      <div
+        v-if="selectedLine.origin === 'local_draft' && quickTaxOptions.length > 0"
+        data-testid="assisted-tax-chips"
+        class="space-y-1.5"
+      >
+        <span class="block text-xs font-medium text-slate-700">Impuesto Alegra (1 clic)</span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            v-for="tax in quickTaxOptions"
+            :key="tax.id"
+            :data-testid="`assisted-tax-btn-${tax.id}`"
+            type="button"
+            :disabled="isSessionReadonly"
+            class="rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors"
+            :class="
+              selectedLine.draftTaxId === tax.id
+                ? 'border-teal-600 bg-teal-600 text-white'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            "
+            @click="selectLineTax(selectedLine.id, tax.id)"
+          >
+            {{
+              tax.label.includes(tax.rateLabel) ? tax.label : `${tax.label} (${tax.rateLabel})`
+            }}
+          </button>
+        </div>
       </div>
 
       <div class="flex items-center justify-between gap-2 pt-1">

@@ -1,13 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
-  AlegraItemSnapshotSchema,
   SyncBatchItemSchema,
   SyncBatchSchema,
   type AlegraCreateItemInput,
   type AlegraInventoryAdjustmentInput,
-  type AlegraItem,
-  type AlegraItemSnapshot,
   type AlegraUpdateItemInput,
   type ExecuteSyncBatchInput,
   type IntakeLine,
@@ -28,6 +25,7 @@ import {
   syncBatchItems,
 } from '../../db/schema.js'
 import type { SettingsService } from '../settings/settings.service.js'
+import { toAlegraSnapshot } from './alegra-snapshot.js'
 import { mapIntakeLineRow } from './order-intake.repository.js'
 import { loadPackagingRuleById, loadPackagingRulesMap } from './packaging-rules.service.js'
 
@@ -46,19 +44,6 @@ export interface SyncBatchService {
     input: RetrySyncBatchInput,
   ) => Promise<SyncBatch>
   listSessionSyncBatches: (sessionId: string) => SyncBatch[]
-}
-
-function toAlegraSnapshot(item: AlegraItem): AlegraItemSnapshot {
-  return AlegraItemSnapshotSchema.parse({
-    name: item.name,
-    description: item.description ?? null,
-    price: item.price,
-    unitCost: item.inventory?.unitCost ?? null,
-    taxes: item.tax,
-    status: item.status,
-    warehouses: item.inventory?.warehouses ?? [],
-    availableQuantity: item.inventory?.availableQuantity ?? null,
-  })
 }
 
 function toSafeErrorMessage(error: unknown, fallback: string): string {
@@ -512,6 +497,26 @@ export function createSyncBatchService({
         const now = new Date().toISOString()
         const msg =
           'El Borrador de Producto requiere nombre y precio de venta (>= 0) antes de crearse en Alegra'
+        db.transaction((tx) => {
+          tx.update(intakeLines)
+            .set({ syncStatus: 'error', syncError: msg, updatedAt: now })
+            .where(eq(intakeLines.id, currentLine.id))
+            .run()
+          tx.update(syncBatchItems)
+            .set({ status: 'failed', errorMessage: msg, updatedAt: now })
+            .where(eq(syncBatchItems.id, item.id))
+            .run()
+        })
+        failedLineIdsInRun.add(currentLine.id)
+        continue
+      }
+
+      if (
+        currentLine.taxSource === 'ai_suggested' &&
+        currentLine.aiTaxSuggestion?.confirmed !== true
+      ) {
+        const now = new Date().toISOString()
+        const msg = 'Confirma el IVA sugerido por IA antes de sincronizar'
         db.transaction((tx) => {
           tx.update(intakeLines)
             .set({ syncStatus: 'error', syncError: msg, updatedAt: now })
@@ -1064,6 +1069,16 @@ export function createSyncBatchService({
       )
     }
 
+    const erroredLookups = candidateLines.filter((l) => l.alegraLookupStatus === 'error')
+    if (erroredLookups.length > 0) {
+      throw new ApiError(
+        409,
+        'CONFLICT',
+        'Hay Líneas de Ingreso cuya consulta en Alegra falló; reintenta la consulta antes de sincronizar para evitar duplicados',
+        { lineIds: erroredLookups.map((l) => l.id) },
+      )
+    }
+
     const confirmReactivateSet = new Set(input.confirmReactivateLineIds ?? [])
 
     // Plan items
@@ -1103,6 +1118,14 @@ export function createSyncBatchService({
             lineId: line.id,
             barcode: line.barcode,
             reason: 'El código de barras supera los 45 caracteres permitidos por Alegra',
+          })
+          continue
+        }
+        if (line.taxSource === 'ai_suggested' && line.aiTaxSuggestion?.confirmed !== true) {
+          invalidDrafts.push({
+            lineId: line.id,
+            barcode: line.barcode,
+            reason: 'Confirma el IVA sugerido por IA antes de sincronizar',
           })
           continue
         }
@@ -1151,12 +1174,16 @@ export function createSyncBatchService({
     }
 
     if (invalidDrafts.length > 0) {
-      throw new ApiError(
-        400,
-        'VALIDATION_ERROR',
-        `Hay ${invalidDrafts.length} Borrador(es) de Producto incompletos (requieren nombre y precio de venta >= 0)`,
-        { invalidDrafts },
+      const hasUnconfirmedAiTax = invalidDrafts.some(
+        (draft) => draft.reason === 'Confirma el IVA sugerido por IA antes de sincronizar',
       )
+      const message =
+        invalidDrafts.length === 1
+          ? invalidDrafts[0]!.reason
+          : hasUnconfirmedAiTax
+            ? `Hay ${invalidDrafts.length} Borrador(es) de Producto que requieren revisión: confirma el IVA sugerido por IA y completa nombre y precio de venta (>= 0)`
+            : `Hay ${invalidDrafts.length} Borrador(es) de Producto incompletos (requieren nombre y precio de venta >= 0)`
+      throw new ApiError(400, 'VALIDATION_ERROR', message, { invalidDrafts })
     }
 
     if (inactiveNeedingConfirmation.length > 0) {

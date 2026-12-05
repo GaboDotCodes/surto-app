@@ -3,14 +3,17 @@ import { computed } from 'vue'
 import type { IntakeLine } from '@surto/shared'
 import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
+import { formatCop, resolveAlegraDisplayPrice } from '@/utils/formatters'
 
 export interface WebSuggestionCardProps {
   line: IntakeLine
+  defaultPriceListId?: string | null
   readonly?: boolean
   enriching?: boolean
 }
 
 const props = withDefaults(defineProps<WebSuggestionCardProps>(), {
+  defaultPriceListId: null,
   readonly: false,
   enriching: false,
 })
@@ -21,19 +24,10 @@ const emit = defineEmits<{
   'apply-metadata': []
 }>()
 
-const copFormatter = new Intl.NumberFormat('es-CO', {
-  style: 'currency',
-  currency: 'COP',
-  maximumFractionDigits: 0,
-})
-
-function formatCop(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return 'Sin definir'
-  return copFormatter.format(value)
-}
-
 const suggestion = computed(() => props.line.webSuggestion)
-const alegraPrice = computed(() => props.line.alegraSnapshot?.price[0]?.price ?? null)
+const alegraPrice = computed(() =>
+  resolveAlegraDisplayPrice(props.line.alegraSnapshot, props.defaultPriceListId),
+)
 
 const priceDiffPercent = computed<number | null>(() => {
   const market = suggestion.value?.averagePriceCop

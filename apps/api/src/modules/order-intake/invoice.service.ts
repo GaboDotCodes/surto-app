@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import {
   AiExtractedInvoiceSchema,
+  AlegraItemSnapshotSchema,
   ConfirmInvoiceLineMatchResponseSchema,
   IntakeLineInvoiceMatchSchema,
   InvoiceMatchCandidateSchema,
   SupplierInvoiceLineSchema,
   SupplierInvoiceSchema,
   SupplierSkuMappingSchema,
+  WebSuggestionSchema,
   type ConfirmInvoiceLineMatchInput,
   type ConfirmInvoiceLineMatchResponse,
   type IntakeLine,
@@ -67,6 +69,26 @@ export interface InvoiceService {
   hydrateSessionDetail: (detail: IntakeSessionDetail) => IntakeSessionDetail
   hydrateLineInvoiceMatch: (sessionId: string, line: IntakeLine) => IntakeLine
   listSupplierSkuMappings: () => SupplierSkuMapping[]
+}
+
+function parseSnapshotName(rawJson: string | null): string | null {
+  if (!rawJson) return null
+  try {
+    const parsed = AlegraItemSnapshotSchema.safeParse(JSON.parse(rawJson) as unknown)
+    return parsed.success ? parsed.data.name : null
+  } catch {
+    return null
+  }
+}
+
+function parseSuggestionTitle(rawJson: string | null): string | null {
+  if (!rawJson) return null
+  try {
+    const parsed = WebSuggestionSchema.safeParse(JSON.parse(rawJson) as unknown)
+    return parsed.success ? parsed.data.title : null
+  } catch {
+    return null
+  }
 }
 
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.heic', '.heif']
@@ -247,10 +269,15 @@ export function createInvoiceService({
     const sessionIntakeRows = runner
       .select({
         id: intakeLines.id,
+        barcode: intakeLines.barcode,
         scannedQuantity: intakeLines.scannedQuantity,
+        draftName: intakeLines.draftName,
+        alegraSnapshotJson: intakeLines.alegraSnapshotJson,
+        webSuggestionJson: intakeLines.webSuggestionJson,
       })
       .from(intakeLines)
       .where(eq(intakeLines.sessionId, invoiceRow.sessionId))
+      .orderBy(asc(intakeLines.createdAt), asc(sql`${intakeLines}.rowid`))
       .all()
 
     const intakeById = new Map(sessionIntakeRows.map((row) => [row.id, row]))
@@ -312,12 +339,26 @@ export function createInvoiceService({
     const unmatchedInvoiceLinesCount = mappedLines.filter(
       (line) => line.reconciliationStatus === 'unmatched_invoice',
     ).length
-    const discrepancyCount = mappedLines.filter(
-      (line) =>
-        line.reconciliationStatus === 'shortage' ||
-        line.reconciliationStatus === 'excess' ||
-        line.reconciliationStatus === 'unmatched_invoice',
-    ).length
+    const unmatchedScannedLines = sessionIntakeRows
+      .filter((row) => !invoiceMatchByLineId.has(row.id))
+      .map((row) => ({
+        intakeLineId: row.id,
+        barcode: row.barcode,
+        name:
+          row.draftName?.trim() ||
+          parseSnapshotName(row.alegraSnapshotJson) ||
+          parseSuggestionTitle(row.webSuggestionJson) ||
+          null,
+        scannedQuantity: row.scannedQuantity,
+      }))
+    const unmatchedScannedLinesCount = unmatchedScannedLines.length
+    const discrepancyCount =
+      mappedLines.filter(
+        (line) =>
+          line.reconciliationStatus === 'shortage' ||
+          line.reconciliationStatus === 'excess' ||
+          line.reconciliationStatus === 'unmatched_invoice',
+      ).length + unmatchedScannedLinesCount
 
     const invoice = SupplierInvoiceSchema.parse({
       id: invoiceRow.id,
@@ -334,6 +375,8 @@ export function createInvoiceService({
         matchedCount,
         discrepancyCount,
         unmatchedInvoiceLinesCount,
+        unmatchedScannedLinesCount,
+        unmatchedScannedLines,
         hasDiscrepancies: discrepancyCount > 0,
       },
       createdAt: invoiceRow.createdAt,
@@ -435,13 +478,9 @@ export function createInvoiceService({
       .update(intakeLines)
       .set({
         draftUnitCost: proratedUnitCost,
-        ...(mappedTaxId !== null
-          ? {
-              draftTaxId: mappedTaxId,
-              taxSource: 'invoice',
-              aiTaxSuggestionJson: null,
-            }
-          : {}),
+        draftTaxId: mappedTaxId,
+        taxSource: 'invoice',
+        aiTaxSuggestionJson: null,
         updatedAt: params.now,
       })
       .where(and(eq(intakeLines.id, params.intakeRow.id), eq(intakeLines.sessionId, params.sessionId)))

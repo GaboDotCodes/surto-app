@@ -12,6 +12,8 @@ import type {
   UpdateIntakeSessionInput,
 } from '@surto/shared'
 import * as orderIntakeApi from '@/api/orderIntakeApi'
+import * as settingsApi from '@/api/settingsApi'
+import { installFakeEventSource } from '@/test-utils/fakeEventSource'
 import OrderIntakeView from './OrderIntakeView.vue'
 
 function makeLine(overrides: Partial<IntakeLine> & Pick<IntakeLine, 'id' | 'sessionId' | 'barcode'>): IntakeLine {
@@ -51,13 +53,52 @@ function makeLine(overrides: Partial<IntakeLine> & Pick<IntakeLine, 'id' | 'sess
   }
 }
 
-function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = []) {
+function createFakeOrderIntakeBackend(
+  initialSessions: IntakeSessionDetail[] = [],
+  options: { defaultPriceListId?: string } = {},
+) {
   const sessions = new Map<string, IntakeSessionDetail>()
   let seq = 1
 
   for (const session of initialSessions) {
     sessions.set(session.id, structuredClone(session))
   }
+
+  vi.spyOn(settingsApi, 'getAlegraStatus').mockResolvedValue({
+    connected: true,
+    configured: true,
+    companyName: 'Droguería y Papelería San Miguel',
+    companyId: '1001',
+    error: null,
+    searchProvider: 'none',
+    searchConfigured: false,
+    llmProvider: 'none',
+    llmConfigured: false,
+    llmModels: null,
+  })
+
+  vi.spyOn(settingsApi, 'getOperationalSettings').mockResolvedValue({
+    defaultWarehouseId: '1',
+    defaultPriceListId: options.defaultPriceListId ?? '1',
+    taxZeroId: '1',
+    taxFiveId: '2',
+    taxNineteenId: '3',
+    metadataSimilarityThreshold: 0.45,
+    updatedAt: '2026-12-05T12:00:00.000Z',
+  })
+
+  vi.spyOn(settingsApi, 'getAlegraCatalogs').mockResolvedValue({
+    warehouses: [{ id: '1', name: 'Principal', status: 'active' }],
+    priceLists: [
+      { id: '1', name: 'Mayorista', status: 'active', type: 'amount', percentage: null },
+      { id: '2', name: 'Mostrador General', status: 'active', type: 'amount', percentage: null },
+    ],
+    taxes: [
+      { id: '1', name: 'Exento (0%)', percentage: 0, type: 'IVA', status: 'active' },
+      { id: '2', name: 'IVA 5%', percentage: 5, type: 'IVA', status: 'active' },
+      { id: '3', name: 'IVA 19%', percentage: 19, type: 'IVA', status: 'active' },
+    ],
+  })
 
   const toSummary = (detail: IntakeSessionDetail): IntakeSessionSummary => ({
     id: detail.id,
@@ -179,51 +220,14 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
       return structuredClone(line)
     })
 
-  const sseSubscriptions = new Map<
-    string,
-    {
-      onEvent: (event: OrderIntakeSseEvent) => void
-      onReconnect?: () => void
-      onStatusChange?: (status: SseConnectionStatus) => void
-      closed: boolean
-    }
-  >()
-
-  const subscribeSseSpy = vi
-    .spyOn(orderIntakeApi, 'subscribeToSessionEvents')
-    .mockImplementation((sessionId, handlers) => {
-      const sub = {
-        onEvent: handlers.onEvent,
-        onReconnect: handlers.onReconnect,
-        onStatusChange: handlers.onStatusChange,
-        closed: false,
-      }
-      sseSubscriptions.set(sessionId, sub)
-      handlers.onStatusChange?.('connected')
-      return () => {
-        sub.closed = true
-        if (sseSubscriptions.get(sessionId) === sub) {
-          sseSubscriptions.delete(sessionId)
-        }
-      }
-    })
+  const eventSource = installFakeEventSource()
 
   const emitSseEvent = (sessionId: string, event: OrderIntakeSseEvent) => {
-    const sub = sseSubscriptions.get(sessionId)
-    if (!sub || sub.closed) {
-      throw new Error(`No active SSE subscription for session ${sessionId}`)
-    }
-    sub.onEvent(event)
+    eventSource.emitEvent(sessionId, event)
   }
 
   const triggerSseReconnect = (sessionId: string) => {
-    const sub = sseSubscriptions.get(sessionId)
-    if (!sub || sub.closed) {
-      throw new Error(`No active SSE subscription for session ${sessionId}`)
-    }
-    sub.onStatusChange?.('reconnecting')
-    sub.onStatusChange?.('connected')
-    sub.onReconnect?.()
+    eventSource.triggerReconnect(sessionId)
   }
 
   const updateLineSpy = vi
@@ -262,10 +266,9 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
     updateSessionSpy,
     scanSpy,
     retryLookupSpy,
-    subscribeSseSpy,
+    eventSource,
     emitSseEvent,
     triggerSseReconnect,
-    sseSubscriptions,
     updateLineSpy,
     deleteLineSpy,
   }
@@ -312,6 +315,7 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
@@ -628,7 +632,9 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
     const wrapper = mountOrderIntakeView()
     await flushPromises()
 
-    expect(backend.subscribeSseSpy).toHaveBeenCalledWith('session-sse', expect.any(Object))
+    expect(
+      backend.eventSource.instances.some((inst) => inst.sessionId === 'session-sse' && !inst.closed),
+    ).toBe(true)
 
     // 1. Scan a new barcode -> shows 'Consultando Alegra...'
     await wrapper.find('[data-testid="manual-barcode-input"]').setValue('7702057011234')
@@ -740,6 +746,139 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
     expect(wrapper.text()).toContain('Borrador de Producto')
 
     wrapper.unmount()
-    expect(backend.sseSubscriptions.size).toBe(0)
+    expect(backend.eventSource.instances.every((inst) => inst.closed)).toBe(true)
+  })
+
+  it('loads operational settings & Alegra catalogs immediately in Modo Asistido: renders 1-click tax chips and displays defaultPriceListId price instead of price[0]', async () => {
+    const existingLine: IntakeLine = {
+      id: 'line-multi-price',
+      sessionId: 'session-assisted-prices',
+      barcode: '7702057098001',
+      origin: 'alegra_existing',
+      alegraItemId: '404',
+      alegraLookupStatus: 'ready',
+      alegraLookupError: null,
+      scannedQuantity: 2,
+      syncedQuantity: 0,
+      draftName: null,
+      draftPresentation: null,
+      draftDescription: null,
+      draftSalePrice: null,
+      draftUnitCost: 5000,
+      draftTaxId: '3',
+      taxSource: 'alegra',
+      aiTaxSuggestion: null,
+      alegraSnapshot: {
+        name: 'Crema Dental Triple Acción 75ml',
+        description: 'Higiene oral',
+        price: [
+          { idPriceList: '1', name: 'Mayorista', price: 11000 },
+          { idPriceList: '2', name: 'Mostrador General', price: 9500 },
+        ],
+        unitCost: 5000,
+        taxes: [{ id: '3', name: 'IVA 19%', percentage: 19 }],
+        status: 'active',
+        warehouses: [],
+        availableQuantity: 12,
+      },
+      alegraSnapshotJson: null,
+      webEnrichStatus: 'ready',
+      webSuggestion: {
+        barcode: '7702057098001',
+        title: 'Crema Dental Triple Acción 75ml',
+        presentation: '75ml',
+        description: 'Precio mercado',
+        imageUrl: null,
+        averagePriceCop: 10000,
+        minPriceCop: 9500,
+        maxPriceCop: 10500,
+        sourceCount: 2,
+        sources: [],
+        provider: 'serper',
+        detectedPackHint: null,
+        fetchedAt: '2026-12-05T12:00:00.000Z',
+      },
+      webSuggestionJson: null,
+      hasMetadataWarning: false,
+      approvedChanges: false,
+      detectedPackHint: null,
+      detectedPackHintJson: null,
+      packagingRuleId: null,
+      packagingRule: null,
+      packScanCount: 0,
+      invoiceMatch: null,
+      syncStatus: 'pending',
+      syncError: null,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+    }
+
+    const draftLine: IntakeLine = {
+      ...existingLine,
+      id: 'line-draft-assisted-tax',
+      barcode: '7702057098002',
+      origin: 'local_draft',
+      alegraItemId: null,
+      alegraLookupStatus: 'no_match',
+      alegraSnapshot: null,
+      draftName: 'Producto Nuevo Mostrador',
+      draftTaxId: null,
+      taxSource: null,
+      webEnrichStatus: 'no_match',
+      webSuggestion: null,
+    }
+
+    const session: IntakeSessionDetail = {
+      id: 'session-assisted-prices',
+      label: 'Pedido Modo Asistido',
+      status: 'open',
+      mode: 'assisted',
+      enrichExistingEnabled: false,
+      lineCount: 2,
+      totalUnits: 4,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+      lines: [existingLine, draftLine],
+      syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
+    }
+
+    const backend = createFakeOrderIntakeBackend([session], { defaultPriceListId: '2' })
+    const wrapper = mountOrderIntakeView()
+    await flushPromises()
+    await flushPromises()
+
+    // #13: existing product shows defaultPriceListId='2' price ($ 9.500), NOT price[0] ($ 11.000)!
+    const listRow = wrapper.get('[data-testid="intake-line-row-line-multi-price"]')
+    expect(listRow.text()).toContain('9.500')
+    expect(listRow.text()).not.toContain('11.000')
+
+    const snapshotCard = wrapper.get('[data-testid="alegra-snapshot-summary"]')
+    expect(snapshotCard.text()).toContain('9.500')
+    expect(snapshotCard.text()).not.toContain('11.000')
+
+    const comparisonCard = wrapper.get('[data-testid="price-comparison-line-multi-price"]')
+    expect(comparisonCard.text()).toContain('9.500')
+    expect(comparisonCard.text()).not.toContain('11.000')
+
+    // #14: select Borrador de Producto in Modo Asistido -> 1-click tax chips are immediately loaded & usable!
+    await wrapper.get('[data-testid="intake-line-row-line-draft-assisted-tax"]').trigger('click')
+    await flushPromises()
+
+    const taxChips = wrapper.find('[data-testid="assisted-tax-chips"]')
+    expect(taxChips.exists()).toBe(true)
+    const iva19Btn = wrapper.find('[data-testid="assisted-tax-btn-3"]')
+    expect(iva19Btn.exists()).toBe(true)
+
+    await iva19Btn.trigger('click')
+    await flushPromises()
+    expect(backend.updateLineSpy).toHaveBeenCalledWith(
+      'session-assisted-prices',
+      'line-draft-assisted-tax',
+      { draftTaxId: '3', taxSource: 'manual' },
+    )
+
+    wrapper.unmount()
   })
 })

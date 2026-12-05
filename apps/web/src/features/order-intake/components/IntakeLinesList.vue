@@ -3,6 +3,7 @@ import type { IntakeLine } from '@surto/shared'
 import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
+import { formatCopOrNull, resolveAlegraDisplayPrice } from '@/utils/formatters'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
 import IntakeLineLookupBadges from './IntakeLineLookupBadges.vue'
 
@@ -12,6 +13,7 @@ const {
   selectedLineId,
   retryingLineId,
   enrichingLineId,
+  defaultPriceListId,
   selectLine,
   incrementLineQuantity,
   decrementLineQuantity,
@@ -21,17 +23,6 @@ const {
   deleteLine,
 } = useOrderIntakeContext()
 
-const copFormatter = new Intl.NumberFormat('es-CO', {
-  style: 'currency',
-  currency: 'COP',
-  maximumFractionDigits: 0,
-})
-
-function formatCop(value: number | null | undefined): string | null {
-  if (value == null || !Number.isFinite(value)) return null
-  return copFormatter.format(value)
-}
-
 function getLineDisplayName(line: IntakeLine): string {
   if (line.draftName) return line.draftName
   if (line.alegraSnapshot?.name) return line.alegraSnapshot.name
@@ -40,7 +31,7 @@ function getLineDisplayName(line: IntakeLine): string {
 }
 
 function getPrimaryAlegraPrice(line: IntakeLine): number | null {
-  return line.alegraSnapshot?.price[0]?.price ?? null
+  return resolveAlegraDisplayPrice(line.alegraSnapshot, defaultPriceListId.value)
 }
 
 function minAllowedQuantity(line: IntakeLine): number {
@@ -126,21 +117,24 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
                 v-if="line.alegraSnapshot"
                 class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500"
               >
-                <span v-if="formatCop(getPrimaryAlegraPrice(line))">
-                  Precio: {{ formatCop(getPrimaryAlegraPrice(line)) }}
+                <span v-if="formatCopOrNull(getPrimaryAlegraPrice(line))">
+                  Precio: {{ formatCopOrNull(getPrimaryAlegraPrice(line)) }}
                 </span>
-                <span v-if="formatCop(line.alegraSnapshot.unitCost)">
-                  Costo: {{ formatCop(line.alegraSnapshot.unitCost) }}
+                <span v-if="formatCopOrNull(line.alegraSnapshot.unitCost)">
+                  Costo: {{ formatCopOrNull(line.alegraSnapshot.unitCost) }}
                 </span>
-                <span v-if="formatCop(line.webSuggestion?.averagePriceCop)" class="text-sky-700">
-                  Mercado: {{ formatCop(line.webSuggestion?.averagePriceCop) }}
+                <span
+                  v-if="formatCopOrNull(line.webSuggestion?.averagePriceCop)"
+                  class="text-sky-700"
+                >
+                  Mercado: {{ formatCopOrNull(line.webSuggestion?.averagePriceCop) }}
                 </span>
               </div>
               <div
-                v-else-if="formatCop(line.webSuggestion?.averagePriceCop)"
+                v-else-if="formatCopOrNull(line.webSuggestion?.averagePriceCop)"
                 class="mt-0.5 text-xs text-sky-700"
               >
-                Mercado: {{ formatCop(line.webSuggestion?.averagePriceCop) }}
+                Mercado: {{ formatCopOrNull(line.webSuggestion?.averagePriceCop) }}
               </div>
               <p
                 v-else-if="line.alegraLookupStatus === 'error' && line.alegraLookupError"
@@ -266,21 +260,24 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
             v-if="line.alegraSnapshot"
             class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500"
           >
-            <span v-if="formatCop(getPrimaryAlegraPrice(line))">
-              Precio Alegra: {{ formatCop(getPrimaryAlegraPrice(line)) }}
+            <span v-if="formatCopOrNull(getPrimaryAlegraPrice(line))">
+              Precio Alegra: {{ formatCopOrNull(getPrimaryAlegraPrice(line)) }}
             </span>
-            <span v-if="formatCop(line.alegraSnapshot.unitCost)">
-              Costo unit.: {{ formatCop(line.alegraSnapshot.unitCost) }}
+            <span v-if="formatCopOrNull(line.alegraSnapshot.unitCost)">
+              Costo unit.: {{ formatCopOrNull(line.alegraSnapshot.unitCost) }}
             </span>
-            <span v-if="formatCop(line.webSuggestion?.averagePriceCop)" class="text-sky-700">
-              Mercado: {{ formatCop(line.webSuggestion?.averagePriceCop) }}
+            <span
+              v-if="formatCopOrNull(line.webSuggestion?.averagePriceCop)"
+              class="text-sky-700"
+            >
+              Mercado: {{ formatCopOrNull(line.webSuggestion?.averagePriceCop) }}
             </span>
           </p>
           <p
-            v-else-if="formatCop(line.webSuggestion?.averagePriceCop)"
+            v-else-if="formatCopOrNull(line.webSuggestion?.averagePriceCop)"
             class="mt-0.5 text-xs text-sky-700"
           >
-            Mercado sugerido: {{ formatCop(line.webSuggestion?.averagePriceCop) }}
+            Mercado sugerido: {{ formatCopOrNull(line.webSuggestion?.averagePriceCop) }}
           </p>
           <p
             v-else-if="line.alegraLookupStatus === 'error' && line.alegraLookupError"

@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import {
-  AlegraItemSnapshotSchema,
   LinkPackagingRuleResponseSchema,
   PackagingRuleSchema,
   WebSuggestionSchema,
   type AlegraItem,
-  type AlegraItemSnapshot,
   type IntakeLine,
   type LinkPackagingRuleInput,
   type LinkPackagingRuleResponse,
@@ -16,9 +14,10 @@ import {
 import type { AlegraPort } from '../../core/alegra/alegra.port.js'
 import type { SessionEventBus } from '../../core/events/session-event-bus.js'
 import { ApiError } from '../../core/http/error-handler.js'
-import type { IntakeWorker } from '../../core/queue/intake-worker.js'
 import type { DatabaseClient } from '../../db/client.js'
 import { backgroundJobs, intakeLines, intakeSessions, packagingRules } from '../../db/schema.js'
+import { toAlegraSnapshot } from './alegra-snapshot.js'
+import type { IntakeWorker } from './intake-worker.js'
 import { mapIntakeLineRow } from './order-intake.repository.js'
 
 export interface PackagingRulesServiceDeps {
@@ -79,19 +78,6 @@ export function loadPackagingRulesMap(
     result.set(row.id, mapPackagingRuleRow(row))
   }
   return result
-}
-
-function toAlegraSnapshot(item: AlegraItem): AlegraItemSnapshot {
-  return AlegraItemSnapshotSchema.parse({
-    name: item.name,
-    description: item.description ?? null,
-    price: item.price,
-    unitCost: item.inventory?.unitCost ?? null,
-    taxes: item.tax,
-    status: item.status,
-    warehouses: item.inventory?.warehouses ?? [],
-    availableQuantity: item.inventory?.availableQuantity ?? null,
-  })
 }
 
 function parseWebSuggestion(rawJson: string | null): WebSuggestion | null {
