@@ -108,6 +108,11 @@ const sourceCountLabel = computed(() => {
       <strong>Verificar en internet</strong> si deseas comparar precio de mercado en COP.
     </p>
 
+    <p v-else-if="line.webEnrichStatus === 'idle'" class="text-slate-600">
+      Aún sin consulta web. Se ejecutará automáticamente al clasificar el
+      <strong>Borrador de Producto</strong> en Alegra.
+    </p>
+
     <p v-else-if="line.webEnrichStatus === 'no_match'" class="text-slate-600">
       Sin coincidencia en internet — completa los datos del producto manualmente sin bloquear la
       sesión.

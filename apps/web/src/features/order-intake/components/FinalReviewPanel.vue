@@ -265,29 +265,29 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
 
       <div class="space-y-4">
         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <div class="rounded-lg border border-sky-200 bg-sky-50/70 p-3">
+          <div class="flex flex-col justify-between rounded-lg border border-sky-200 bg-sky-50/70 p-3">
             <p class="text-xs font-medium text-sky-800">Borradores de Producto</p>
-            <p class="mt-1 text-2xl font-bold text-sky-950">{{ draftLines.length }}</p>
+            <p class="mt-2 text-2xl font-bold text-sky-950">{{ draftLines.length }}</p>
           </div>
-          <div class="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+          <div class="flex flex-col justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
             <p class="text-xs font-medium text-emerald-800">Productos de Alegra pendientes</p>
-            <p class="mt-1 text-2xl font-bold text-emerald-950">{{ existingPendingLines.length }}</p>
+            <p class="mt-2 text-2xl font-bold text-emerald-950">{{ existingPendingLines.length }}</p>
           </div>
-          <div class="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+          <div class="flex flex-col justify-between rounded-lg border border-amber-200 bg-amber-50/70 p-3">
             <p class="text-xs font-medium text-amber-800">Empaques sin vincular</p>
-            <p class="mt-1 text-2xl font-bold text-amber-950">{{ unlinkedPackHintLines.length }}</p>
+            <p class="mt-2 text-2xl font-bold text-amber-950">{{ unlinkedPackHintLines.length }}</p>
           </div>
-          <div class="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+          <div class="flex flex-col justify-between rounded-lg border border-amber-200 bg-amber-50/70 p-3">
             <p class="text-xs font-medium text-amber-800">Alertas de divergencia</p>
-            <p class="mt-1 text-2xl font-bold text-amber-950">{{ metadataWarningLines.length }}</p>
+            <p class="mt-2 text-2xl font-bold text-amber-950">{{ metadataWarningLines.length }}</p>
           </div>
-          <div class="rounded-lg border border-rose-200 bg-rose-50/70 p-3">
+          <div class="flex flex-col justify-between rounded-lg border border-rose-200 bg-rose-50/70 p-3">
             <p class="text-xs font-medium text-rose-800">Errores y Reintentos</p>
-            <p class="mt-1 text-2xl font-bold text-rose-950">{{ errorLines.length }}</p>
+            <p class="mt-2 text-2xl font-bold text-rose-950">{{ errorLines.length }}</p>
           </div>
-          <div class="rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <div class="flex flex-col justify-between rounded-lg border border-slate-200 bg-slate-50 p-3">
             <p class="text-xs font-medium text-slate-600">Ya sincronizadas</p>
-            <p class="mt-1 text-2xl font-bold text-slate-900">{{ syncedLines.length }}</p>
+            <p class="mt-2 text-2xl font-bold text-slate-900">{{ syncedLines.length }}</p>
           </div>
         </div>
 

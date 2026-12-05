@@ -110,7 +110,10 @@ export function useFinalReview({
   const hasActiveSession = computed(() => Boolean(activeSession.value))
   const alegraStatusQuery = useAlegraStatusQuery(hasActiveSession)
   const settingsQuery = useOperationalSettingsQuery(hasActiveSession)
-  const catalogsQuery = useAlegraCatalogsQuery(hasActiveSession)
+  const shouldLoadCatalogs = computed(
+    () => hasActiveSession.value && Boolean(alegraStatusQuery.data.value?.connected),
+  )
+  const catalogsQuery = useAlegraCatalogsQuery(shouldLoadCatalogs)
 
   const defaultPriceListId = computed<string | null>(
     () => settingsQuery.data.value?.defaultPriceListId ?? null,

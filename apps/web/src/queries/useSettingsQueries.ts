@@ -24,6 +24,7 @@ export function useAlegraCatalogsQuery(enabled: MaybeRefOrGetter<boolean>) {
     queryFn: getAlegraCatalogs,
     enabled: () => toValue(enabled),
     staleTime: 60_000,
+    retry: false,
   })
 }
 
