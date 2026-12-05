@@ -12,8 +12,15 @@
     {
       "idx": 1,
       "version": "6",
-      "when": 1796456074021,
-      "tag": "0001_outgoing_whirlwind",
+      "when": 1796456230065,
+      "tag": "0001_superb_night_thrasher",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796456649759,
+      "tag": "0002_lumpy_boom_boom",
       "breakpoints": true
     }
   ]

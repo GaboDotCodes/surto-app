@@ -6,6 +6,7 @@ import type { HealthResponse } from '@surto/shared'
 import App from '@/App.vue'
 import * as healthApi from '@/api/healthApi'
 import * as orderIntakeApi from '@/api/orderIntakeApi'
+import * as settingsApi from '@/api/settingsApi'
 import { createAppRouter } from '@/router'
 
 async function mountAppAt(initialRoute = '/addons/order-intake') {
@@ -34,6 +35,26 @@ async function mountAppAt(initialRoute = '/addons/order-intake') {
 describe('Seam 2 — Addon Shell (Vue 3 4-Layer + provide/inject + TanStack Vue Query)', () => {
   beforeEach(() => {
     vi.spyOn(orderIntakeApi, 'listIntakeSessions').mockResolvedValue({ sessions: [] })
+    vi.spyOn(settingsApi, 'getAlegraStatus').mockResolvedValue({
+      connected: false,
+      configured: false,
+      companyName: null,
+      companyId: null,
+      error: null,
+      searchProvider: 'none',
+      searchConfigured: false,
+      llmProvider: 'none',
+      llmConfigured: false,
+    })
+    vi.spyOn(settingsApi, 'getOperationalSettings').mockResolvedValue({
+      defaultWarehouseId: '1',
+      defaultPriceListId: '1',
+      taxZeroId: null,
+      taxFiveId: null,
+      taxNineteenId: null,
+      metadataSimilarityThreshold: 0.45,
+      updatedAt: null,
+    })
   })
 
   afterEach(() => {
