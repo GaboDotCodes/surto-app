@@ -42,6 +42,7 @@ function makeLine(
     detectedPackHintJson: null,
     detectedPackHint: null,
     packagingRuleId: null,
+    packagingRule: null,
     packScanCount: 0,
     syncStatus: 'pending',
     syncError: null,

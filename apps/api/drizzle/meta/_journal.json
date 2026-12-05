@@ -43,6 +43,13 @@
       "when": 1796459002863,
       "tag": "0005_married_forge",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796459826683,
+      "tag": "0006_next_anthem",
+      "breakpoints": true
     }
   ]
 }

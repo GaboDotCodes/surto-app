@@ -14,8 +14,12 @@ import {
   IntakeSessionStatusSchema,
   IntakeSessionSummarySchema,
   LookupStatusSchema,
+  LinkPackagingRuleInputSchema,
+  LinkPackagingRuleResponseSchema,
   ORDER_INTAKE_SSE_EVENT_TYPES,
   OrderIntakeSseEventSchema,
+  PackagingRuleListResponseSchema,
+  PackagingRuleSchema,
   PriceSourceSchema,
   RetrySyncBatchInputSchema,
   ScanBarcodeResponseSchema,
@@ -492,5 +496,99 @@ describe('@surto/shared order-intake contracts', () => {
     expect(line.webSuggestion?.averagePriceCop).toBe(12800)
     expect(line.detectedPackHint?.isPack).toBe(true)
     expect(line.detectedPackHint?.suggestedUnitsPerPack).toBe(10)
+  })
+
+  it('validates PackagingRule, LinkPackagingRule input/response, ScanBarcodeResponse with applied rule, and dismissPackHint', () => {
+    const rule = PackagingRuleSchema.parse({
+      id: 'rule-1',
+      packBarcode: '7702057090001',
+      targetBarcode: '7702057010001',
+      alegraItemId: '0196b4d2-7a80-7b1a-9f3c-100000000099',
+      unitsPerPack: 10,
+      label: 'Caja x 10 sellos',
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+    })
+    expect(rule.unitsPerPack).toBe(10)
+    expect(rule.alegraItemId).toBe('0196b4d2-7a80-7b1a-9f3c-100000000099')
+
+    expect(
+      PackagingRuleSchema.safeParse({ ...rule, unitsPerPack: 1 }).success,
+    ).toBe(false)
+
+    const linkInput = LinkPackagingRuleInputSchema.parse({
+      targetBarcode: '  7702057010001  ',
+      unitsPerPack: 12,
+      label: '  Display x 12 sobres  ',
+    })
+    expect(linkInput.targetBarcode).toBe('7702057010001')
+    expect(linkInput.unitsPerPack).toBe(12)
+    expect(linkInput.label).toBe('Display x 12 sobres')
+
+    expect(
+      LinkPackagingRuleInputSchema.safeParse({ unitsPerPack: 1 }).success,
+    ).toBe(false)
+
+    const sameCodeInput = LinkPackagingRuleInputSchema.parse({
+      unitsPerPack: 6,
+    })
+    expect(sameCodeInput.targetBarcode).toBeUndefined()
+
+    const lineWithRule = IntakeLineSchema.parse({
+      id: 'line-pack',
+      sessionId: 'session-1',
+      barcode: '7702057010001',
+      origin: 'local_draft',
+      alegraItemId: null,
+      alegraLookupStatus: 'no_match',
+      alegraLookupError: null,
+      webEnrichStatus: 'pending',
+      scannedQuantity: 20,
+      syncedQuantity: 0,
+      draftName: null,
+      draftPresentation: null,
+      draftDescription: null,
+      draftSalePrice: null,
+      draftUnitCost: null,
+      draftTaxId: null,
+      taxSource: null,
+      alegraSnapshotJson: null,
+      webSuggestionJson: null,
+      hasMetadataWarning: false,
+      approvedChanges: false,
+      detectedPackHintJson: null,
+      packagingRuleId: rule.id,
+      packagingRule: rule,
+      packScanCount: 2,
+      syncStatus: 'pending',
+      syncError: null,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:01:00.000Z',
+    })
+    expect(lineWithRule.packagingRule?.packBarcode).toBe('7702057090001')
+
+    const scanRes = ScanBarcodeResponseSchema.parse({
+      line: lineWithRule,
+      isNew: false,
+      appliedPackagingRule: rule,
+      addedUnits: 10,
+    })
+    expect(scanRes.appliedPackagingRule?.id).toBe('rule-1')
+    expect(scanRes.addedUnits).toBe(10)
+
+    const linkRes = LinkPackagingRuleResponseSchema.parse({
+      rule,
+      line: lineWithRule,
+      mergedIntoExistingLine: true,
+      removedLineId: 'line-old-box',
+    })
+    expect(linkRes.mergedIntoExistingLine).toBe(true)
+    expect(linkRes.removedLineId).toBe('line-old-box')
+
+    const listRes = PackagingRuleListResponseSchema.parse({ rules: [rule] })
+    expect(listRes.rules).toHaveLength(1)
+
+    const dismissPatch = UpdateIntakeLineSchema.parse({ dismissPackHint: true })
+    expect(dismissPatch.dismissPackHint).toBe(true)
   })
 })

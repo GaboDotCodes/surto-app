@@ -7,6 +7,7 @@ import {
 } from '../alegra/catalogs.js'
 import { AlegraIdSchema } from '../alegra/id.js'
 import { DetectedPackHintSchema, WebSuggestionSchema } from './enrichment.js'
+import { PackagingRuleSchema } from './packaging.js'
 import { SyncBatchSchema } from './sync.js'
 
 export const IntakeSessionStatusSchema = z.enum(['open', 'completed'])
@@ -79,6 +80,7 @@ export const IntakeLineSchema = z.object({
   detectedPackHintJson: z.string().nullable(),
   detectedPackHint: DetectedPackHintSchema.nullable().default(null),
   packagingRuleId: z.string().nullable(),
+  packagingRule: PackagingRuleSchema.nullable().default(null),
   packScanCount: z.number().int().min(0),
   syncStatus: SyncStatusSchema,
   syncError: z.string().nullable(),
@@ -135,8 +137,18 @@ export type ScanBarcodeInput = z.infer<typeof ScanBarcodeSchema>
 export const ScanBarcodeResponseSchema = z.object({
   line: IntakeLineSchema,
   isNew: z.boolean(),
+  appliedPackagingRule: PackagingRuleSchema.nullable().default(null),
+  addedUnits: z.number().int().min(1).default(1),
 })
 export type ScanBarcodeResponse = z.infer<typeof ScanBarcodeResponseSchema>
+
+export const LinkPackagingRuleResponseSchema = z.object({
+  rule: PackagingRuleSchema,
+  line: IntakeLineSchema,
+  mergedIntoExistingLine: z.boolean(),
+  removedLineId: z.string().min(1).nullable(),
+})
+export type LinkPackagingRuleResponse = z.infer<typeof LinkPackagingRuleResponseSchema>
 
 export const UpdateIntakeLineSchema = z.object({
   scannedQuantity: z.number().int().min(1, 'La cantidad debe ser al menos 1').optional(),
@@ -148,6 +160,7 @@ export const UpdateIntakeLineSchema = z.object({
   draftTaxId: AlegraIdSchema.nullable().optional(),
   taxSource: TaxSourceSchema.nullable().optional(),
   approvedChanges: z.boolean().optional(),
+  dismissPackHint: z.boolean().optional(),
 })
 export type UpdateIntakeLineInput = z.infer<typeof UpdateIntakeLineSchema>
 

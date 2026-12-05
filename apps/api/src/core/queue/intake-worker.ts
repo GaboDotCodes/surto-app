@@ -8,8 +8,9 @@ import {
   type IntakeLine,
 } from '@surto/shared'
 import type { DatabaseClient } from '../../db/client.js'
-import { backgroundJobs, intakeLines, intakeSessions } from '../../db/schema.js'
+import { backgroundJobs, intakeLines, intakeSessions, packagingRules } from '../../db/schema.js'
 import { mapIntakeLineRow } from '../../modules/order-intake/order-intake.repository.js'
+import { loadPackagingRuleById } from '../../modules/order-intake/packaging-rules.service.js'
 import type { AlegraPort } from '../alegra/alegra.port.js'
 import type { SessionEventBus } from '../events/session-event-bus.js'
 import { NoneProductLookupAdapter, type ProductLookupPort } from '../lookup/product-lookup.port.js'
@@ -230,14 +231,14 @@ export function createIntakeWorker({
   const processAlegraLookup = async (job: ClaimedJob): Promise<void> => {
     if (!isDbOpen()) return
 
-    // Skip if line was already deleted before the lookup starts
+    // Skip if line was already deleted or its barcode changed (e.g., linked to EAN_SELLO)
     const preCheck = db
-      .select({ id: intakeLines.id })
+      .select({ id: intakeLines.id, barcode: intakeLines.barcode })
       .from(intakeLines)
       .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
       .get()
 
-    if (!preCheck) {
+    if (!preCheck || preCheck.barcode !== job.barcode) {
       return
     }
 
@@ -255,7 +256,7 @@ export function createIntakeWorker({
           .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
           .get()
 
-        if (!current) {
+        if (!current || current.barcode !== job.barcode) {
           return
         }
 
@@ -316,7 +317,17 @@ export function createIntakeWorker({
               .run()
           }
 
-          updatedLine = mapIntakeLineRow(updatedRow)
+          if (current.packagingRuleId) {
+            tx.update(packagingRules)
+              .set({ alegraItemId: found.id, updatedAt: now })
+              .where(eq(packagingRules.id, current.packagingRuleId))
+              .run()
+          }
+
+          updatedLine = mapIntakeLineRow(
+            updatedRow,
+            loadPackagingRuleById(tx, updatedRow.packagingRuleId),
+          )
         } else {
           const shouldEnqueueWeb = current.webEnrichStatus !== 'ready'
 
@@ -354,7 +365,10 @@ export function createIntakeWorker({
               .run()
           }
 
-          updatedLine = mapIntakeLineRow(updatedRow)
+          updatedLine = mapIntakeLineRow(
+            updatedRow,
+            loadPackagingRuleById(tx, updatedRow.packagingRuleId),
+          )
         }
 
         tx.update(backgroundJobs)
@@ -394,7 +408,7 @@ export function createIntakeWorker({
           .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
           .get()
 
-        if (!current) {
+        if (!current || current.barcode !== job.barcode) {
           return
         }
 
@@ -410,7 +424,10 @@ export function createIntakeWorker({
           .returning()
           .get()
 
-        updatedLine = mapIntakeLineRow(updatedRow)
+        updatedLine = mapIntakeLineRow(
+          updatedRow,
+          loadPackagingRuleById(tx, updatedRow.packagingRuleId),
+        )
 
         tx.update(backgroundJobs)
           .set({
@@ -437,17 +454,17 @@ export function createIntakeWorker({
     if (!isDbOpen()) return
 
     const preCheck = db
-      .select({ id: intakeLines.id })
+      .select({ id: intakeLines.id, barcode: intakeLines.barcode })
       .from(intakeLines)
       .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
       .get()
 
-    if (!preCheck) {
+    if (!preCheck || preCheck.barcode !== job.barcode) {
       return
     }
 
     try {
-      const suggestion = await productLookupPort.lookupByBarcode(job.barcode)
+      const suggestion = await productLookupPort.lookupByBarcode(preCheck.barcode)
       if (!isDbOpen()) return
 
       const now = new Date().toISOString()
@@ -460,7 +477,7 @@ export function createIntakeWorker({
           .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
           .get()
 
-        if (!current) {
+        if (!current || current.barcode !== job.barcode) {
           return
         }
 
@@ -476,12 +493,16 @@ export function createIntakeWorker({
             .returning()
             .get()
 
-          updatedLine = mapIntakeLineRow(updatedRow)
+          updatedLine = mapIntakeLineRow(
+            updatedRow,
+            loadPackagingRuleById(tx, updatedRow.packagingRuleId),
+          )
         } else {
           const webSuggestionJson = JSON.stringify(suggestion)
-          const detectedPackHintJson = suggestion.detectedPackHint
-            ? JSON.stringify(suggestion.detectedPackHint)
-            : current.detectedPackHintJson
+          const detectedPackHintJson =
+            !current.packagingRuleId && suggestion.detectedPackHint
+              ? JSON.stringify(suggestion.detectedPackHint)
+              : current.detectedPackHintJson
 
           if (current.origin === 'local_draft') {
             // Pre-fill only empty fields so manual operator edits are preserved
@@ -502,7 +523,10 @@ export function createIntakeWorker({
               .returning()
               .get()
 
-            updatedLine = mapIntakeLineRow(updatedRow)
+            updatedLine = mapIntakeLineRow(
+              updatedRow,
+              loadPackagingRuleById(tx, updatedRow.packagingRuleId),
+            )
           } else {
             // Existing Alegra product: keep user in control (never overwrite Alegra data silently)
             const alegraName = parseSnapshotName(current.alegraSnapshotJson)
@@ -527,7 +551,10 @@ export function createIntakeWorker({
               .returning()
               .get()
 
-            updatedLine = mapIntakeLineRow(updatedRow)
+            updatedLine = mapIntakeLineRow(
+              updatedRow,
+              loadPackagingRuleById(tx, updatedRow.packagingRuleId),
+            )
           }
         }
 
@@ -568,7 +595,7 @@ export function createIntakeWorker({
           .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
           .get()
 
-        if (!current) {
+        if (!current || current.barcode !== job.barcode) {
           return
         }
 
@@ -582,7 +609,10 @@ export function createIntakeWorker({
           .returning()
           .get()
 
-        updatedLine = mapIntakeLineRow(updatedRow)
+        updatedLine = mapIntakeLineRow(
+          updatedRow,
+          loadPackagingRuleById(tx, updatedRow.packagingRuleId),
+        )
 
         tx.update(backgroundJobs)
           .set({

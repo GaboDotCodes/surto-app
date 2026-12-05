@@ -6,6 +6,7 @@ import BaseCard from '@/components/atoms/BaseCard.vue'
 import BaseInput from '@/components/atoms/BaseInput.vue'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
 import IntakeLineLookupBadges from './IntakeLineLookupBadges.vue'
+import PackagingRulePanel from './PackagingRulePanel.vue'
 import WebSuggestionCard from './WebSuggestionCard.vue'
 
 const {
@@ -101,7 +102,7 @@ async function onSaveDraft() {
       Escanea o selecciona una <strong>Línea de Ingreso</strong> para ver y editar su detalle.
     </div>
 
-    <form v-else class="space-y-4" @submit.prevent="onSaveDraft">
+    <div v-else class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
         <div>
           <p class="text-xs font-medium text-slate-500">Código de barras</p>
@@ -117,6 +118,8 @@ async function onSaveDraft() {
           <BaseBadge tone="neutral">{{ selectedLine.scannedQuantity }} uds.</BaseBadge>
         </div>
       </div>
+
+      <PackagingRulePanel :line="selectedLine" />
 
       <div
         v-if="selectedLine.alegraLookupStatus === 'error' && selectedLine.alegraLookupError"
@@ -194,6 +197,8 @@ async function onSaveDraft() {
         @apply-metadata="applyWebMetadata(selectedLine.id)"
       />
 
+      <form class="space-y-4" @submit.prevent="onSaveDraft">
+
       <BaseInput
         id="draft-name"
         v-model="draftName"
@@ -264,6 +269,7 @@ async function onSaveDraft() {
           Guardar detalle
         </BaseButton>
       </div>
-    </form>
+      </form>
+    </div>
   </BaseCard>
 </template>

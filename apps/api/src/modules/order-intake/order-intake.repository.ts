@@ -16,6 +16,7 @@ import {
   type IntakeLine,
   type IntakeSessionDetail,
   type IntakeSessionSummary,
+  type PackagingRule,
   type ScanBarcodeResponse,
   type UpdateIntakeLineInput,
   type UpdateIntakeSessionInput,
@@ -23,7 +24,12 @@ import {
 } from '@surto/shared'
 import { ApiError } from '../../core/http/error-handler.js'
 import type { DatabaseClient } from '../../db/client.js'
-import { backgroundJobs, intakeLines, intakeSessions } from '../../db/schema.js'
+import { backgroundJobs, intakeLines, intakeSessions, packagingRules } from '../../db/schema.js'
+import {
+  loadPackagingRuleById,
+  loadPackagingRulesMap,
+  mapPackagingRuleRow,
+} from './packaging-rules.service.js'
 import { listSyncBatchesForSession } from './sync-batch.service.js'
 
 export interface OrderIntakeRepository {
@@ -78,10 +84,12 @@ function parseDetectedPackHint(rawJson: string | null): DetectedPackHint | null 
   }
 }
 
-export function mapIntakeLineRow(row: typeof intakeLines.$inferSelect): IntakeLine {
+export function mapIntakeLineRow(
+  row: typeof intakeLines.$inferSelect,
+  packagingRule: PackagingRule | null = null,
+): IntakeLine {
   const webSuggestion = parseWebSuggestion(row.webSuggestionJson)
-  const detectedPackHint =
-    parseDetectedPackHint(row.detectedPackHintJson) ?? webSuggestion?.detectedPackHint ?? null
+  const detectedPackHint = parseDetectedPackHint(row.detectedPackHintJson)
 
   return IntakeLineSchema.parse({
     id: row.id,
@@ -110,6 +118,7 @@ export function mapIntakeLineRow(row: typeof intakeLines.$inferSelect): IntakeLi
     detectedPackHintJson: row.detectedPackHintJson,
     detectedPackHint,
     packagingRuleId: row.packagingRuleId,
+    packagingRule,
     packScanCount: row.packScanCount,
     syncStatus: row.syncStatus,
     syncError: row.syncError,
@@ -218,9 +227,16 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
       .orderBy(desc(intakeLines.updatedAt), desc(intakeLines.createdAt), desc(sql`rowid`))
       .all()
 
+    const rulesById = loadPackagingRulesMap(
+      db,
+      lineRows.map((row) => row.packagingRuleId),
+    )
+
     return IntakeSessionDetailSchema.parse({
       ...summary,
-      lines: lineRows.map(mapIntakeLineRow),
+      lines: lineRows.map((row) =>
+        mapIntakeLineRow(row, row.packagingRuleId ? (rulesById.get(row.packagingRuleId) ?? null) : null),
+      ),
       syncBatches: listSyncBatchesForSession(dbClient, sessionId),
     })
   }
@@ -298,20 +314,33 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
       const candidateId = randomUUID()
       const normalizedBarcode = barcode.trim()
 
+      // Instant indexed SQLite lookup (0 ms, zero network calls)
+      const matchedRuleRow = tx
+        .select()
+        .from(packagingRules)
+        .where(eq(packagingRules.packBarcode, normalizedBarcode))
+        .get()
+      const matchedRule = matchedRuleRow ? mapPackagingRuleRow(matchedRuleRow) : null
+
+      const effectiveBarcode = matchedRule ? matchedRule.targetBarcode : normalizedBarcode
+      const addedUnits = matchedRule ? matchedRule.unitsPerPack : 1
+      const addedPackCount = matchedRule ? 1 : 0
+
       const upserted = tx
         .insert(intakeLines)
         .values({
           id: candidateId,
           sessionId,
-          barcode: normalizedBarcode,
+          barcode: effectiveBarcode,
           origin: 'local_draft',
           alegraLookupStatus: 'pending',
           webEnrichStatus: 'idle',
-          scannedQuantity: 1,
+          scannedQuantity: addedUnits,
           syncedQuantity: 0,
           hasMetadataWarning: false,
           approvedChanges: false,
-          packScanCount: 0,
+          packagingRuleId: matchedRule?.id ?? null,
+          packScanCount: addedPackCount,
           syncStatus: 'pending',
           createdAt: now,
           updatedAt: now,
@@ -319,7 +348,13 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
         .onConflictDoUpdate({
           target: [intakeLines.sessionId, intakeLines.barcode],
           set: {
-            scannedQuantity: sql`${intakeLines.scannedQuantity} + 1`,
+            scannedQuantity: sql`${intakeLines.scannedQuantity} + ${addedUnits}`,
+            ...(matchedRule
+              ? {
+                  packScanCount: sql`${intakeLines.packScanCount} + 1`,
+                  packagingRuleId: matchedRule.id,
+                }
+              : {}),
             updatedAt: now,
           },
         })
@@ -334,7 +369,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
             id: randomUUID(),
             sessionId,
             lineId: upserted.id,
-            barcode: normalizedBarcode,
+            barcode: effectiveBarcode,
             jobType: 'alegra_lookup',
             status: 'pending',
             attempts: 0,
@@ -351,10 +386,13 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
         .where(eq(intakeSessions.id, sessionId))
         .run()
 
-      const line = mapIntakeLineRow(upserted)
+      const hydratedRule = matchedRule ?? loadPackagingRuleById(tx, upserted.packagingRuleId)
+      const line = mapIntakeLineRow(upserted, hydratedRule)
       return ScanBarcodeResponseSchema.parse({
         line,
         isNew,
+        appliedPackagingRule: matchedRule,
+        addedUnits,
       })
     })
   }
@@ -415,7 +453,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
         .where(eq(intakeSessions.id, sessionId))
         .run()
 
-      return mapIntakeLineRow(updated)
+      return mapIntakeLineRow(updated, loadPackagingRuleById(tx, updated.packagingRuleId))
     })
   }
 
@@ -474,7 +512,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
         .where(eq(intakeSessions.id, sessionId))
         .run()
 
-      return mapIntakeLineRow(updated)
+      return mapIntakeLineRow(updated, loadPackagingRuleById(tx, updated.packagingRuleId))
     })
   }
 
@@ -533,6 +571,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
           taxSource: input.taxSource !== undefined ? input.taxSource : existing.taxSource,
           approvedChanges:
             input.approvedChanges !== undefined ? input.approvedChanges : existing.approvedChanges,
+          detectedPackHintJson: input.dismissPackHint ? null : existing.detectedPackHintJson,
           updatedAt: now,
         })
         .where(and(eq(intakeLines.id, lineId), eq(intakeLines.sessionId, sessionId)))
@@ -544,7 +583,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
         .where(eq(intakeSessions.id, sessionId))
         .run()
 
-      return mapIntakeLineRow(updated)
+      return mapIntakeLineRow(updated, loadPackagingRuleById(tx, updated.packagingRuleId))
     })
   }
 

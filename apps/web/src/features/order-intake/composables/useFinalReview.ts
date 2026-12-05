@@ -36,6 +36,7 @@ export interface FinalReviewSlice {
   quickTaxOptions: ComputedRef<QuickTaxOption[]>
   draftLines: ComputedRef<IntakeLine[]>
   existingPendingLines: ComputedRef<IntakeLine[]>
+  unlinkedPackHintLines: ComputedRef<IntakeLine[]>
   metadataWarningLines: ComputedRef<IntakeLine[]>
   errorLines: ComputedRef<IntakeLine[]>
   syncedLines: ComputedRef<IntakeLine[]>
@@ -143,6 +144,12 @@ export function useFinalReview({
     ),
   )
 
+  const unlinkedPackHintLines = computed<IntakeLine[]>(() =>
+    (activeSession.value?.lines ?? []).filter(
+      (line) => Boolean(line.detectedPackHint?.isPack) && !line.packagingRule,
+    ),
+  )
+
   const metadataWarningLines = computed<IntakeLine[]>(() =>
     (activeSession.value?.lines ?? []).filter(
       (line) => line.origin === 'alegra_existing' && line.hasMetadataWarning,
@@ -171,6 +178,7 @@ export function useFinalReview({
     const actionableIds = new Set<string>()
     for (const line of draftLines.value) actionableIds.add(line.id)
     for (const line of existingPendingLines.value) actionableIds.add(line.id)
+    for (const line of unlinkedPackHintLines.value) actionableIds.add(line.id)
     for (const line of errorLines.value) actionableIds.add(line.id)
     return actionableIds.size
   })
@@ -320,6 +328,7 @@ export function useFinalReview({
     quickTaxOptions,
     draftLines,
     existingPendingLines,
+    unlinkedPackHintLines,
     metadataWarningLines,
     errorLines,
     syncedLines,

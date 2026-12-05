@@ -40,6 +40,7 @@ function makeLine(overrides: Partial<IntakeLine> & Pick<IntakeLine, 'id' | 'sess
     detectedPackHintJson: null,
     detectedPackHint: null,
     packagingRuleId: null,
+    packagingRule: null,
     packScanCount: 0,
     syncStatus: 'pending',
     syncError: null,
@@ -136,7 +137,12 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
         existing.scannedQuantity += 1
         existing.updatedAt = now
         found.updatedAt = now
-        return { line: structuredClone(existing), isNew: false }
+        return {
+          line: structuredClone(existing),
+          isNew: false,
+          appliedPackagingRule: null,
+          addedUnits: 1,
+        }
       }
 
       const created = makeLine({
@@ -149,7 +155,12 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
       })
       found.lines.unshift(created)
       found.updatedAt = now
-      return { line: structuredClone(created), isNew: true }
+      return {
+        line: structuredClone(created),
+        isNew: true,
+        appliedPackagingRule: null,
+        addedUnits: 1,
+      }
     })
 
   const retryLookupSpy = vi

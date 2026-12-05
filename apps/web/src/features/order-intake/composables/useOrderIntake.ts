@@ -4,6 +4,8 @@ import type {
   IntakeMode,
   IntakeSessionDetail,
   IntakeSessionSummary,
+  LinkPackagingRuleInput,
+  LinkPackagingRuleResponse,
   SseConnectionStatus,
   UpdateIntakeLineInput,
 } from '@surto/shared'
@@ -14,6 +16,7 @@ import {
   useDeleteIntakeLineMutation,
   useIntakeSessionDetailQuery,
   useIntakeSessionsQuery,
+  useLinkPackagingRuleMutation,
   useRetryLineLookupMutation,
   useScanBarcodeMutation,
   useTriggerLineWebEnrichMutation,
@@ -46,6 +49,9 @@ export interface OrderIntakeContext extends FinalReviewSlice {
   sseConnectionStatus: Ref<SseConnectionStatus>
   retryingLineId: Ref<string | null>
   enrichingLineId: Ref<string | null>
+  pendingPackLinkLineId: Ref<string | null>
+  capturedSealBarcode: Ref<string | null>
+  linkingPackLineId: Ref<string | null>
   isCreatingSession: ComputedRef<boolean>
   isUpdatingSession: ComputedRef<boolean>
   toggleAudioMute: () => void
@@ -63,7 +69,16 @@ export interface OrderIntakeContext extends FinalReviewSlice {
   retryLineLookup: (line: IntakeLine) => Promise<void>
   triggerLineEnrich: (lineId: string) => Promise<void>
   applySuggestedPrice: (lineId: string) => Promise<void>
+  applyProratedUnitPrice: (lineId: string) => Promise<void>
   applyWebMetadata: (lineId: string) => Promise<void>
+  startPackSealCapture: (lineId: string) => void
+  cancelPackSealCapture: () => void
+  clearCapturedSealBarcode: () => void
+  linkPackagingRule: (
+    lineId: string,
+    input: LinkPackagingRuleInput,
+  ) => Promise<LinkPackagingRuleResponse | null>
+  dismissPackHint: (lineId: string) => Promise<void>
   deleteLine: (line: IntakeLine) => Promise<void>
   dismissError: () => void
 }
@@ -101,6 +116,7 @@ export function useOrderIntake(): OrderIntakeContext {
   const updateLineMutation = useUpdateIntakeLineMutation()
   const retryLineLookupMutation = useRetryLineLookupMutation()
   const triggerLineWebEnrichMutation = useTriggerLineWebEnrichMutation()
+  const linkPackagingRuleMutation = useLinkPackagingRuleMutation()
   const deleteLineMutation = useDeleteIntakeLineMutation()
 
   const { connectionStatus: sseConnectionStatus, latestSyncProgress } =
@@ -113,6 +129,9 @@ export function useOrderIntake(): OrderIntakeContext {
   const errorMessage = ref<string | null>(null)
   const retryingLineId = ref<string | null>(null)
   const enrichingLineId = ref<string | null>(null)
+  const pendingPackLinkLineId = ref<string | null>(null)
+  const capturedSealBarcode = ref<string | null>(null)
+  const linkingPackLineId = ref<string | null>(null)
 
   const sessions = computed<IntakeSessionSummary[]>(() => sessionsQuery.data.value?.sessions ?? [])
   const isLoadingSessions = computed(() => sessionsQuery.isPending.value)
@@ -170,7 +189,19 @@ export function useOrderIntake(): OrderIntakeContext {
           selectedLineId.value = result.line.id
           errorMessage.value = null
 
-          if (result.isNew) {
+          if (result.appliedPackagingRule) {
+            if (result.isNew) {
+              audio.playNewScan()
+            } else {
+              audio.playRepeatScan()
+            }
+            lastScanFeedback.value = {
+              type: result.isNew ? 'new' : 'repeat',
+              barcode: result.line.barcode,
+              message: `Empaque Contenedor aplicado (+${result.addedUnits} uds.): ${result.line.barcode} (${result.line.packScanCount} × ${result.appliedPackagingRule.unitsPerPack} = ${result.line.scannedQuantity} uds.)`,
+              timestamp: Date.now(),
+            }
+          } else if (result.isNew) {
             audio.playNewScan()
             lastScanFeedback.value = {
               type: 'new',
@@ -253,14 +284,27 @@ export function useOrderIntake(): OrderIntakeContext {
     extractApiErrorMessage,
   })
 
+  const handleHardwareScan = (rawBarcode: string) => {
+    const trimmed = rawBarcode.trim()
+    if (!trimmed) return
+
+    if (pendingPackLinkLineId.value) {
+      capturedSealBarcode.value = trimmed
+      audio.playNewScan()
+      return
+    }
+
+    submitScan(trimmed)
+  }
+
   useBarcodeScannerListener({
     enabled: computed(
       () =>
         Boolean(activeSession.value) &&
         !isSessionReadonly.value &&
-        finalReview.activeView.value === 'scanning',
+        (finalReview.activeView.value === 'scanning' || Boolean(pendingPackLinkLineId.value)),
     ),
-    onScan: submitScan,
+    onScan: handleHardwareScan,
   })
 
   const createSession = async (label?: string) => {
@@ -273,6 +317,8 @@ export function useOrderIntake(): OrderIntakeContext {
       activeSessionId.value = created.id
       selectedLineId.value = null
       lastScanFeedback.value = null
+      pendingPackLinkLineId.value = null
+      capturedSealBarcode.value = null
     } catch (err) {
       errorMessage.value = extractApiErrorMessage(err, 'No se pudo crear la Sesión de Ingreso')
       audio.playError()
@@ -284,6 +330,8 @@ export function useOrderIntake(): OrderIntakeContext {
     selectedLineId.value = null
     errorMessage.value = null
     lastScanFeedback.value = null
+    pendingPackLinkLineId.value = null
+    capturedSealBarcode.value = null
   }
 
   const setMode = async (mode: IntakeMode) => {
@@ -490,6 +538,93 @@ export function useOrderIntake(): OrderIntakeContext {
     })
   }
 
+  const applyProratedUnitPrice = async (lineId: string) => {
+    const session = activeSession.value
+    if (!session || session.status === 'completed') return
+
+    const line = session.lines.find((item) => item.id === lineId)
+    const boxPrice = line?.webSuggestion?.averagePriceCop
+    const unitsPerPack = line?.packagingRule?.unitsPerPack
+    if (!line || boxPrice == null || !unitsPerPack || unitsPerPack < 2) return
+
+    const proratedPrice = Math.round(boxPrice / unitsPerPack)
+    await updateLineDraft(lineId, {
+      draftSalePrice: proratedPrice,
+      ...(line.origin === 'alegra_existing' ? { approvedChanges: true } : {}),
+    })
+  }
+
+  const startPackSealCapture = (lineId: string) => {
+    pendingPackLinkLineId.value = lineId
+    capturedSealBarcode.value = null
+    errorMessage.value = null
+  }
+
+  const cancelPackSealCapture = () => {
+    pendingPackLinkLineId.value = null
+    capturedSealBarcode.value = null
+  }
+
+  const clearCapturedSealBarcode = () => {
+    capturedSealBarcode.value = null
+  }
+
+  const linkPackagingRule = async (
+    lineId: string,
+    input: LinkPackagingRuleInput,
+  ): Promise<LinkPackagingRuleResponse | null> => {
+    const session = activeSession.value
+    if (!session) return null
+
+    if (session.status === 'completed') {
+      errorMessage.value = 'La Sesión de Ingreso está finalizada en modo solo lectura'
+      audio.playError()
+      return null
+    }
+
+    errorMessage.value = null
+    linkingPackLineId.value = lineId
+    try {
+      const result = await linkPackagingRuleMutation.mutateAsync({
+        sessionId: session.id,
+        lineId,
+        input,
+      })
+
+      selectedLineId.value = result.line.id
+      pendingPackLinkLineId.value = null
+      capturedSealBarcode.value = null
+      audio.playNewScan()
+      lastScanFeedback.value = {
+        type: 'repeat',
+        barcode: result.line.barcode,
+        message: result.mergedIntoExistingLine
+          ? `Regla de Empaque fusionada en ${result.line.barcode} (${result.line.scannedQuantity} uds.)`
+          : `Regla de Empaque guardada: ${result.line.packScanCount} × ${result.rule.unitsPerPack} = ${result.line.scannedQuantity} uds.`,
+        timestamp: Date.now(),
+      }
+      return result
+    } catch (err) {
+      errorMessage.value = extractApiErrorMessage(
+        err,
+        'No se pudo guardar la Regla de Empaque',
+      )
+      audio.playError()
+      return null
+    } finally {
+      if (linkingPackLineId.value === lineId) {
+        linkingPackLineId.value = null
+      }
+    }
+  }
+
+  const dismissPackHint = async (lineId: string) => {
+    if (pendingPackLinkLineId.value === lineId) {
+      cancelPackSealCapture()
+    }
+    await updateLineDraft(lineId, { dismissPackHint: true })
+  }
+
   const applyWebMetadata = async (lineId: string) => {
     const session = activeSession.value
     if (!session || session.status === 'completed') return
@@ -560,6 +695,9 @@ export function useOrderIntake(): OrderIntakeContext {
     sseConnectionStatus,
     retryingLineId,
     enrichingLineId,
+    pendingPackLinkLineId,
+    capturedSealBarcode,
+    linkingPackLineId,
     isCreatingSession: computed(() => createSessionMutation.isPending.value),
     isUpdatingSession: computed(() => updateSessionMutation.isPending.value),
     toggleAudioMute: audio.toggleMute,
@@ -577,7 +715,13 @@ export function useOrderIntake(): OrderIntakeContext {
     retryLineLookup,
     triggerLineEnrich,
     applySuggestedPrice,
+    applyProratedUnitPrice,
     applyWebMetadata,
+    startPackSealCapture,
+    cancelPackSealCapture,
+    clearCapturedSealBarcode,
+    linkPackagingRule,
+    dismissPackHint,
     deleteLine,
     dismissError,
     ...finalReview,
