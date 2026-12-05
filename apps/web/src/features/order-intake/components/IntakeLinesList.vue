@@ -116,6 +116,13 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
                 {{ getLineDisplayName(line) }}
               </div>
               <div
+                v-if="line.packagingRule && line.packScanCount > 0"
+                class="mt-0.5 text-xs font-medium text-teal-800"
+              >
+                Empaque Contenedor: {{ line.packScanCount }} × {{ line.packagingRule.unitsPerPack }}
+                = {{ line.scannedQuantity }} uds.
+              </div>
+              <div
                 v-if="line.alegraSnapshot"
                 class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500"
               >
@@ -244,6 +251,13 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
           </div>
           <p class="mt-1 truncate text-sm font-medium text-slate-800">
             {{ getLineDisplayName(line) }}
+          </p>
+          <p
+            v-if="line.packagingRule && line.packScanCount > 0"
+            class="mt-0.5 text-xs font-medium text-teal-800"
+          >
+            Empaque Contenedor: {{ line.packScanCount }} × {{ line.packagingRule.unitsPerPack }} =
+            {{ line.scannedQuantity }} uds.
           </p>
           <p v-if="line.draftPresentation" class="text-xs text-slate-500">
             {{ line.draftPresentation }}

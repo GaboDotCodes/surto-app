@@ -7,6 +7,7 @@ import type {
   IntakeSessionDetail,
   IntakeSessionListResponse,
   IntakeSessionSummary,
+  LinkPackagingRuleInput,
   OrderIntakeSyncProgressEvent,
   RetrySyncBatchInput,
   ScanBarcodeInput,
@@ -19,7 +20,9 @@ import {
   deleteIntakeLine,
   executeSyncBatch,
   getIntakeSession,
+  linkPackagingRule,
   listIntakeSessions,
+  listPackagingRules,
   retryIntakeLineLookup,
   retrySyncBatch,
   scanIntakeBarcode,
@@ -58,21 +61,25 @@ function mergeLineIntoSessionCache(
   sessionId: string,
   line: IntakeLine,
   moveToTop: boolean,
+  removedLineId?: string | null,
 ): void {
   let nextSummary: IntakeSessionSummary | null = null
 
   queryClient.setQueryData<IntakeSessionDetail>(orderIntakeKeys.session(sessionId), (prev) => {
     if (!prev) return prev
 
-    const exists = prev.lines.some((item) => item.id === line.id)
+    const baseLines = removedLineId
+      ? prev.lines.filter((item) => item.id !== removedLineId)
+      : prev.lines
+    const exists = baseLines.some((item) => item.id === line.id)
     let nextLines: IntakeLine[]
 
     if (moveToTop) {
-      nextLines = [line, ...prev.lines.filter((item) => item.id !== line.id)]
+      nextLines = [line, ...baseLines.filter((item) => item.id !== line.id)]
     } else if (exists) {
-      nextLines = prev.lines.map((item) => (item.id === line.id ? line : item))
+      nextLines = baseLines.map((item) => (item.id === line.id ? line : item))
     } else {
-      nextLines = [line, ...prev.lines]
+      nextLines = [line, ...baseLines]
     }
 
     const updated: IntakeSessionDetail = {
@@ -235,6 +242,40 @@ export function useTriggerLineWebEnrichMutation() {
   })
 }
 
+export function usePackagingRulesQuery() {
+  return useQuery({
+    queryKey: orderIntakeKeys.packagingRules(),
+    queryFn: listPackagingRules,
+    staleTime: 30_000,
+  })
+}
+
+export function useLinkPackagingRuleMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      sessionId,
+      lineId,
+      input,
+    }: {
+      sessionId: string
+      lineId: string
+      input: LinkPackagingRuleInput
+    }) => linkPackagingRule(sessionId, lineId, input),
+    onSuccess: (result, variables) => {
+      mergeLineIntoSessionCache(
+        queryClient,
+        variables.sessionId,
+        result.line,
+        false,
+        result.removedLineId,
+      )
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.packagingRules() })
+    },
+  })
+}
+
 function upsertSyncBatchInSessionCache(
   queryClient: QueryClient,
   sessionId: string,
@@ -293,8 +334,12 @@ export function useRetrySyncBatchMutation() {
 export function useOrderIntakeCacheSync() {
   const queryClient = useQueryClient()
 
-  const applyLineUpdate = (sessionId: string, line: IntakeLine) => {
-    mergeLineIntoSessionCache(queryClient, sessionId, line, false)
+  const applyLineUpdate = (
+    sessionId: string,
+    line: IntakeLine,
+    removedLineId?: string | null,
+  ) => {
+    mergeLineIntoSessionCache(queryClient, sessionId, line, false, removedLineId)
   }
 
   const applySyncProgress = (event: OrderIntakeSyncProgressEvent) => {

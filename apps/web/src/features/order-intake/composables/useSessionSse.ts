@@ -29,7 +29,7 @@ export function useSessionSse(
       const unsubscribe = subscribeToSessionEvents(id, {
         onEvent: (event) => {
           if (event.type === 'line_updated') {
-            cacheSync.applyLineUpdate(event.sessionId, event.line)
+            cacheSync.applyLineUpdate(event.sessionId, event.line, event.removedLineId)
           } else if (event.type === 'sync_progress') {
             latestSyncProgress.value = event
             cacheSync.applySyncProgress(event)

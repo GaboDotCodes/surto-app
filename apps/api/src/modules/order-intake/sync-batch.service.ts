@@ -20,9 +20,16 @@ import { isAlegraTimeoutError, type AlegraPort } from '../../core/alegra/alegra.
 import type { SessionEventBus } from '../../core/events/session-event-bus.js'
 import { ApiError } from '../../core/http/error-handler.js'
 import type { DatabaseClient } from '../../db/client.js'
-import { intakeLines, intakeSessions, syncBatches, syncBatchItems } from '../../db/schema.js'
+import {
+  intakeLines,
+  intakeSessions,
+  packagingRules,
+  syncBatches,
+  syncBatchItems,
+} from '../../db/schema.js'
 import type { SettingsService } from '../settings/settings.service.js'
 import { mapIntakeLineRow } from './order-intake.repository.js'
+import { loadPackagingRuleById, loadPackagingRulesMap } from './packaging-rules.service.js'
 
 export interface SyncBatchServiceDeps {
   dbClient: DatabaseClient
@@ -308,7 +315,7 @@ export function createSyncBatchService({
       .from(intakeLines)
       .where(and(eq(intakeLines.id, lineId), eq(intakeLines.sessionId, sessionId)))
       .get()
-    return row ? mapIntakeLineRow(row) : null
+    return row ? mapIntakeLineRow(row, loadPackagingRuleById(db, row.packagingRuleId)) : null
   }
 
   const emitProgress = (
@@ -425,7 +432,10 @@ export function createSyncBatchService({
                 .returning()
                 .get()
 
-              updatedLine = mapIntakeLineRow(savedRow)
+              updatedLine = mapIntakeLineRow(
+                savedRow,
+                loadPackagingRuleById(tx, savedRow.packagingRuleId),
+              )
 
               tx.update(syncBatchItems)
                 .set({
@@ -470,7 +480,10 @@ export function createSyncBatchService({
               .where(eq(intakeLines.id, currentLine.id))
               .returning()
               .get()
-            updatedLine = mapIntakeLineRow(savedRow)
+            updatedLine = mapIntakeLineRow(
+              savedRow,
+              loadPackagingRuleById(tx, savedRow.packagingRuleId),
+            )
 
             tx.update(syncBatchItems)
               .set({
@@ -564,13 +577,23 @@ export function createSyncBatchService({
             .returning()
             .get()
 
-          updatedLine = mapIntakeLineRow(savedRow)
+              if (savedRow.packagingRuleId) {
+                tx.update(packagingRules)
+                  .set({ alegraItemId: created.id, updatedAt: now })
+                  .where(eq(packagingRules.id, savedRow.packagingRuleId))
+                  .run()
+              }
 
-          tx.update(syncBatchItems)
-            .set({
-              status: 'completed',
-              alegraItemId: created.id,
-              quantityDelta: initialQty,
+              updatedLine = mapIntakeLineRow(
+                savedRow,
+                loadPackagingRuleById(tx, savedRow.packagingRuleId),
+              )
+
+              tx.update(syncBatchItems)
+                .set({
+                  status: 'completed',
+                  alegraItemId: created.id,
+                  quantityDelta: initialQty,
               unitCost,
               errorMessage: null,
               updatedAt: now,
@@ -608,7 +631,10 @@ export function createSyncBatchService({
             .where(eq(intakeLines.id, currentLine.id))
             .returning()
             .get()
-          updatedLine = mapIntakeLineRow(savedRow)
+          updatedLine = mapIntakeLineRow(
+            savedRow,
+            loadPackagingRuleById(tx, savedRow.packagingRuleId),
+          )
 
           tx.update(syncBatchItems)
             .set({
@@ -677,7 +703,10 @@ export function createSyncBatchService({
             .returning()
             .get()
 
-          updatedLine = mapIntakeLineRow(savedRow)
+          updatedLine = mapIntakeLineRow(
+            savedRow,
+            loadPackagingRuleById(tx, savedRow.packagingRuleId),
+          )
 
           tx.update(syncBatchItems)
             .set({
@@ -719,7 +748,10 @@ export function createSyncBatchService({
             .where(eq(intakeLines.id, currentLine.id))
             .returning()
             .get()
-          updatedLine = mapIntakeLineRow(savedRow)
+          updatedLine = mapIntakeLineRow(
+            savedRow,
+            loadPackagingRuleById(tx, savedRow.packagingRuleId),
+          )
 
           tx.update(syncBatchItems)
             .set({
@@ -850,7 +882,9 @@ export function createSyncBatchService({
                 .returning()
                 .get()
 
-              updatedLines.push(mapIntakeLineRow(savedRow))
+              updatedLines.push(
+                mapIntakeLineRow(savedRow, loadPackagingRuleById(tx, savedRow.packagingRuleId)),
+              )
 
               tx.update(syncBatchItems)
                 .set({
@@ -897,7 +931,9 @@ export function createSyncBatchService({
                 .where(eq(intakeLines.id, entry.line.id))
                 .returning()
                 .get()
-              updatedLines.push(mapIntakeLineRow(savedRow))
+              updatedLines.push(
+                mapIntakeLineRow(savedRow, loadPackagingRuleById(tx, savedRow.packagingRuleId)),
+              )
 
               tx.update(syncBatchItems)
                 .set({
@@ -996,7 +1032,13 @@ export function createSyncBatchService({
       .orderBy(asc(intakeLines.createdAt), asc(sql`${intakeLines}.rowid`))
       .all()
 
-    const allLines = allLineRows.map(mapIntakeLineRow)
+    const rulesById = loadPackagingRulesMap(
+      db,
+      allLineRows.map((row) => row.packagingRuleId),
+    )
+    const allLines = allLineRows.map((row) =>
+      mapIntakeLineRow(row, row.packagingRuleId ? (rulesById.get(row.packagingRuleId) ?? null) : null),
+    )
     const selectedLineIdSet =
       input.lineIds && input.lineIds.length > 0 ? new Set(input.lineIds) : null
 

@@ -63,8 +63,24 @@ const emit = defineEmits<{
     <BaseBadge v-if="line.hasMetadataWarning" tone="warning">
       Divergencia de metadata
     </BaseBadge>
-    <BaseBadge v-if="line.detectedPackHint?.isPack" tone="warning">
-      Empaque Contenedor
+    <BaseBadge
+      v-if="line.packagingRule"
+      :data-testid="`pack-rule-badge-${line.id}`"
+      tone="info"
+    >
+      <template v-if="line.packScanCount > 0">
+        Empaque: {{ line.packScanCount }} × {{ line.packagingRule.unitsPerPack }}
+      </template>
+      <template v-else>
+        Regla ×{{ line.packagingRule.unitsPerPack }}
+      </template>
+    </BaseBadge>
+    <BaseBadge
+      v-else-if="line.detectedPackHint?.isPack"
+      :data-testid="`pack-detected-badge-${line.id}`"
+      tone="warning"
+    >
+      Empaque detectado
     </BaseBadge>
   </div>
 </template>

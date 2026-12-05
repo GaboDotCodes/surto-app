@@ -4,8 +4,10 @@ import {
   IntakeSessionDetailSchema,
   IntakeSessionListResponseSchema,
   IntakeSessionSummarySchema,
+  LinkPackagingRuleResponseSchema,
   ORDER_INTAKE_SSE_EVENT_TYPES,
   OrderIntakeSseEventSchema,
+  PackagingRuleListResponseSchema,
   ScanBarcodeResponseSchema,
   SyncBatchSchema,
   type CreateIntakeSessionInput,
@@ -15,7 +17,10 @@ import {
   type IntakeSessionDetail,
   type IntakeSessionListResponse,
   type IntakeSessionSummary,
+  type LinkPackagingRuleInput,
+  type LinkPackagingRuleResponse,
   type OrderIntakeSseEvent,
+  type PackagingRuleListResponse,
   type RetrySyncBatchInput,
   type ScanBarcodeInput,
   type ScanBarcodeResponse,
@@ -108,6 +113,23 @@ export async function triggerLineWebEnrich(
     `${BASE_PATH}/sessions/${sessionId}/lines/${lineId}/enrich`,
   )
   return IntakeLineSchema.parse(response.data)
+}
+
+export async function linkPackagingRule(
+  sessionId: string,
+  lineId: string,
+  input: LinkPackagingRuleInput,
+): Promise<LinkPackagingRuleResponse> {
+  const response = await httpClient.post<unknown>(
+    `${BASE_PATH}/sessions/${sessionId}/lines/${lineId}/link-pack`,
+    input,
+  )
+  return LinkPackagingRuleResponseSchema.parse(response.data)
+}
+
+export async function listPackagingRules(): Promise<PackagingRuleListResponse> {
+  const response = await httpClient.get<unknown>(`${BASE_PATH}/packaging-rules`)
+  return PackagingRuleListResponseSchema.parse(response.data)
 }
 
 export async function executeSyncBatch(

@@ -19,6 +19,7 @@ import { createIntakeWorker, type IntakeWorker } from './core/queue/intake-worke
 import type { DatabaseClient } from './db/client.js'
 import { createHealthRoutes } from './modules/health/health.routes.js'
 import { createOrderIntakeRoutes } from './modules/order-intake/order-intake.routes.js'
+import { createPackagingRulesService } from './modules/order-intake/packaging-rules.service.js'
 import { createSyncBatchService } from './modules/order-intake/sync-batch.service.js'
 import { createSettingsRepository } from './modules/settings/settings.repository.js'
 import { createSettingsRoutes } from './modules/settings/settings.routes.js'
@@ -118,6 +119,13 @@ export function createAppRuntime({
     eventBus: resolvedEventBus,
   })
 
+  const packagingRulesService = createPackagingRulesService({
+    dbClient,
+    alegraPort: resolvedAlegraPort,
+    eventBus: resolvedEventBus,
+    worker: resolvedWorker,
+  })
+
   app.use('*', createRequestLogger(env.NODE_ENV !== 'test'))
   app.onError(errorHandler)
   app.notFound(notFoundHandler)
@@ -132,6 +140,7 @@ export function createAppRuntime({
         worker: resolvedWorker,
         eventBus: resolvedEventBus,
         syncBatchService,
+        packagingRulesService,
         sseHeartbeatIntervalMs,
       }),
     )

@@ -4,6 +4,8 @@ import {
   CreateIntakeSessionSchema,
   ExecuteSyncBatchInputSchema,
   IntakeSessionListResponseSchema,
+  LinkPackagingRuleInputSchema,
+  PackagingRuleListResponseSchema,
   RetrySyncBatchInputSchema,
   ScanBarcodeSchema,
   UpdateIntakeLineSchema,
@@ -19,6 +21,7 @@ import { validate } from '../../core/http/validate.js'
 import type { IntakeWorker } from '../../core/queue/intake-worker.js'
 import type { DatabaseClient } from '../../db/client.js'
 import { createOrderIntakeRepository } from './order-intake.repository.js'
+import type { PackagingRulesService } from './packaging-rules.service.js'
 import type { SyncBatchService } from './sync-batch.service.js'
 
 const DEFAULT_SSE_HEARTBEAT_INTERVAL_MS = 25_000
@@ -28,6 +31,7 @@ export interface OrderIntakeRoutesDeps {
   worker?: IntakeWorker
   eventBus?: SessionEventBus
   syncBatchService?: SyncBatchService
+  packagingRulesService?: PackagingRulesService
   sseHeartbeatIntervalMs?: number
 }
 
@@ -36,11 +40,24 @@ export function createOrderIntakeRoutes({
   worker,
   eventBus = createSessionEventBus(),
   syncBatchService,
+  packagingRulesService,
   sseHeartbeatIntervalMs = DEFAULT_SSE_HEARTBEAT_INTERVAL_MS,
 }: OrderIntakeRoutesDeps) {
   const repository = createOrderIntakeRepository(dbClient)
 
   return new Hono()
+    .get('/packaging-rules', (c) => {
+      if (!packagingRulesService) {
+        throw new ApiError(
+          503,
+          'SERVICE_UNAVAILABLE',
+          'El servicio de Reglas de Empaque no está disponible',
+        )
+      }
+      const rules = packagingRulesService.listPackagingRules()
+      const payload = PackagingRuleListResponseSchema.parse({ rules })
+      return c.json(payload, 200)
+    })
     .get('/sessions', (c) => {
       const sessions = repository.listSessions()
       const payload = IntakeSessionListResponseSchema.parse({ sessions })
@@ -165,6 +182,24 @@ export function createOrderIntakeRoutes({
       worker?.notify()
       return c.json(updated, 200)
     })
+    .post(
+      '/sessions/:id/lines/:lineId/link-pack',
+      validate('json', LinkPackagingRuleInputSchema),
+      async (c) => {
+        if (!packagingRulesService) {
+          throw new ApiError(
+            503,
+            'SERVICE_UNAVAILABLE',
+            'El servicio de Reglas de Empaque no está disponible',
+          )
+        }
+        const sessionId = c.req.param('id')
+        const lineId = c.req.param('lineId')
+        const body = c.req.valid('json')
+        const result = await packagingRulesService.linkPackagingRule(sessionId, lineId, body)
+        return c.json(result, 200)
+      },
+    )
     .patch('/sessions/:id/lines/:lineId', validate('json', UpdateIntakeLineSchema), (c) => {
       const sessionId = c.req.param('id')
       const lineId = c.req.param('lineId')

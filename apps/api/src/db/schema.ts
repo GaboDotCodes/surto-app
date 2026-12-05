@@ -152,3 +152,21 @@ export const productLookupCache = sqliteTable(
   },
   (table) => [index('product_lookup_cache_expires_idx').on(table.expiresAt)],
 )
+
+export const packagingRules = sqliteTable(
+  'packaging_rules',
+  {
+    id: text('id').primaryKey(),
+    packBarcode: text('pack_barcode').notNull(),
+    targetBarcode: text('target_barcode').notNull(),
+    alegraItemId: text('alegra_item_id'),
+    unitsPerPack: integer('units_per_pack').notNull(),
+    label: text('label'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('packaging_rules_pack_barcode_unique').on(table.packBarcode),
+    index('packaging_rules_target_barcode_idx').on(table.targetBarcode),
+  ],
+)

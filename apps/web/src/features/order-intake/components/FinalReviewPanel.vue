@@ -5,6 +5,7 @@ import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
+import PackagingRulePanel from './PackagingRulePanel.vue'
 import WebSuggestionCard from './WebSuggestionCard.vue'
 
 const {
@@ -15,6 +16,7 @@ const {
   quickTaxOptions,
   draftLines,
   existingPendingLines,
+  unlinkedPackHintLines,
   metadataWarningLines,
   errorLines,
   syncedLines,
@@ -247,7 +249,7 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
       </template>
 
       <div class="space-y-4">
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <div class="rounded-lg border border-sky-200 bg-sky-50/70 p-3">
             <p class="text-xs font-medium text-sky-800">Borradores de Producto</p>
             <p class="mt-1 text-2xl font-bold text-sky-950">{{ draftLines.length }}</p>
@@ -255,6 +257,10 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
           <div class="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
             <p class="text-xs font-medium text-emerald-800">Productos de Alegra pendientes</p>
             <p class="mt-1 text-2xl font-bold text-emerald-950">{{ existingPendingLines.length }}</p>
+          </div>
+          <div class="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+            <p class="text-xs font-medium text-amber-800">Empaques sin vincular</p>
+            <p class="mt-1 text-2xl font-bold text-amber-950">{{ unlinkedPackHintLines.length }}</p>
           </div>
           <div class="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
             <p class="text-xs font-medium text-amber-800">Alertas de divergencia</p>
@@ -341,6 +347,34 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
           >
             Cerrar
           </button>
+        </div>
+      </div>
+    </BaseCard>
+
+    <!-- Alertas de empaque sin vincular (Modo Auto & Modo Asistido) -->
+    <BaseCard
+      v-if="unlinkedPackHintLines.length > 0"
+      data-testid="final-review-pack-alerts"
+      title="Alertas de empaque sin vincular"
+      subtitle="Empaques Contenedores detectados automáticamente. Vincula el código del sello para crear una Regla de Empaque o confirma venta por caja completa."
+    >
+      <div class="space-y-3">
+        <div
+          v-for="line in unlinkedPackHintLines"
+          :key="line.id"
+          :data-testid="`pack-alert-card-${line.id}`"
+          class="space-y-2 rounded-lg border border-amber-200 bg-amber-50/40 p-3"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono font-semibold text-slate-900">{{ line.barcode }}</span>
+              <span class="font-semibold text-slate-800">
+                {{ line.draftName || line.alegraSnapshot?.name || 'Borrador de Producto' }}
+              </span>
+            </div>
+            <BaseBadge tone="neutral">{{ line.scannedQuantity }} escaneadas</BaseBadge>
+          </div>
+          <PackagingRulePanel :line="line" />
         </div>
       </div>
     </BaseCard>
@@ -432,6 +466,8 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
             $0. Puedes sincronizar así, pero conviene registrar el costo real para proteger el costo
             promedio en Alegra.
           </div>
+
+          <PackagingRulePanel v-if="line.packagingRule" :line="line" />
 
           <WebSuggestionCard
             v-if="line.webEnrichStatus !== 'idle'"
@@ -595,6 +631,8 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
               </span>
             </div>
           </div>
+
+          <PackagingRulePanel v-if="line.packagingRule" :line="line" />
 
           <WebSuggestionCard
             :line="line"

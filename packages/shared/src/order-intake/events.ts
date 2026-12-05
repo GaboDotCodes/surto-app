@@ -36,6 +36,7 @@ export const OrderIntakeLineUpdatedEventSchema = z.object({
   type: z.literal('line_updated'),
   sessionId: z.string().min(1),
   line: IntakeLineSchema,
+  removedLineId: z.string().min(1).nullable().optional(),
   timestamp: z.string().min(1),
 })
 export type OrderIntakeLineUpdatedEvent = z.infer<typeof OrderIntakeLineUpdatedEventSchema>
