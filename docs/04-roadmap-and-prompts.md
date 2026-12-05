@@ -71,6 +71,7 @@ Necesito investigar dos frentes técnicos contra fuentes primarias (documentaci�
 2. **Búsqueda de códigos de barras (EAN-13 `770...` / UPC) y precios de mercado en Colombia:**
    - Capacidades reales y límites gratuitos de OpenFoodFacts / OpenBeautyFacts / OpenProductsFacts para productos de droguería/aseo.
    - Mejores APIs de búsqueda web programática con soporte `gl=co` / `hl=es` (Serper.dev, Brave Search API, Tavily) para extraer título, presentación, foto y precio promedio en COP de droguerías y papelerías colombianas.
+   - Busca también si podemos usar busqueda web de códigos de barras, no programatica a través de buscadores como SearXNG y si podemos extraer la información de los sitios de los resultados con algún LLM usando alguna herramienta opensource como firecrawl
 
 Guarda los hallazgos citados en `docs/research/alegra-api-v1.md` y `docs/research/barcode-lookup-colombia.md`.
 ```
@@ -127,7 +128,7 @@ Divide el spec que acabamos de publicar en tickets verticales (**tracer bullets*
 
 Ten en cuenta:
 - El primer ticket debe dejar andando el esqueleto mínimo verificable (monorepo pnpm, `@surto/shared`, Hono + Vue 3 respetando las 4 capas de `CODING_STANDARDS.md`, Docker Compose + `./start.sh` y un endpoint de salud/addons end-to-end).
-- Los siguientes tickets deben cortar verticalmente las capacidades reales de `order-intake` (sesión + escaneo deduplicado + consulta Alegra con fake/real → ajuste manual y sincronización de inventario → Modo Auto no bloqueante + SSE → enriquecimiento web + precio promedio + detector de divergencia → revisión final de sesión y puesta a punto con Alegra real).
+- Los siguientes tickets deben cortar verticalmente las capacidades reales
 - Muéstrame el grafo de tickets para aprobar granularidad y dependencias antes de publicarlos en el tracker.
 ```
 
@@ -142,7 +143,7 @@ Ten en cuenta:
 
 Crea un script interactivo reutilizable en `scripts/setup-env.sh` que me guíe paso a paso para configurar `.env` en local para Surto:
 1. Obtener `ALEGRA_EMAIL` y `ALEGRA_API_TOKEN` desde mi cuenta de Alegra (abriendo la URL correspondiente y pidiendo el token con entrada oculta).
-2. Configurar las variables opcionales del proveedor de búsqueda web (`SEARCH_PROVIDER`, `SEARCH_API_KEY`) y del LLM opcional (`LLM_PROVIDER`, `LLM_API_KEY`) si decido activarlos.
+2. Configurar las variables opcionales del proveedor de búsqueda web (`SEARCH_PROVIDER`, `SEARCH_API_KEY`) y del LLM opcional (`LLM_PROVIDER`, `LLM_API_KEY`) si decido activarlos y demás keys necesarias
 3. Dejar listas las variables locales (`API_PORT`, `WEB_PORT`, `DATABASE_PATH`).
 
 Verifícalo estáticamente (`bash -n`) y dime cómo ejecutarlo.

@@ -17,3 +17,17 @@ Lee el documento correspondiente antes de diseñar, especificar, implementar o r
 - **Stack:** Monorepo `pnpm` (`packages/shared` Zod + `apps/api` Hono/SQLite + `apps/web` Vue 3/Vite/TanStack Vue Query) levantado con `./start.sh` / `docker compose up --build`.
 - **Prioridad:** Pragmatismo, velocidad operativa en mostrador y confiabilidad antes del **12 de diciembre de 2026**.
 - **Flujo de trabajo:** Sigue las skills instaladas en `.agents/skills/` (ver `/ask-matt` para elegir skill o límite de fase). Ejecuta `/setup-matt-pocock-skills` antes del primer `/to-spec` o `/to-tickets`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked in GitHub Issues (`GaboDotCodes/surto-app`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
