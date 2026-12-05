@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FinalReviewPanel from '../components/FinalReviewPanel.vue'
 import IntakeLineDetailPanel from '../components/IntakeLineDetailPanel.vue'
 import IntakeLinesList from '../components/IntakeLinesList.vue'
 import IntakeScanBar from '../components/IntakeScanBar.vue'
@@ -9,7 +10,7 @@ import { provideOrderIntakeContext } from '../context/orderIntakeContext'
 const orderIntake = useOrderIntake()
 provideOrderIntakeContext(orderIntake)
 
-const { activeSession } = orderIntake
+const { activeSession, activeView } = orderIntake
 </script>
 
 <template>
@@ -17,21 +18,25 @@ const { activeSession } = orderIntake
     <IntakeSessionBar />
 
     <template v-if="activeSession">
-      <IntakeScanBar />
+      <FinalReviewPanel v-if="activeView === 'final_review'" />
 
-      <div
-        v-if="activeSession.mode === 'assisted'"
-        class="grid gap-5 lg:grid-cols-12 lg:items-start"
-      >
-        <div class="lg:col-span-7">
-          <IntakeLinesList />
-        </div>
-        <div class="lg:col-span-5">
-          <IntakeLineDetailPanel />
-        </div>
-      </div>
+      <template v-else>
+        <IntakeScanBar />
 
-      <IntakeLinesList v-else />
+        <div
+          v-if="activeSession.mode === 'assisted'"
+          class="grid gap-5 lg:grid-cols-12 lg:items-start"
+        >
+          <div class="lg:col-span-7">
+            <IntakeLinesList />
+          </div>
+          <div class="lg:col-span-5">
+            <IntakeLineDetailPanel />
+          </div>
+        </div>
+
+        <IntakeLinesList v-else />
+      </template>
     </template>
   </div>
 </template>

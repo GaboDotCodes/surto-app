@@ -2,20 +2,26 @@ import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/vue-query'
 import type {
   CreateIntakeSessionInput,
+  ExecuteSyncBatchInput,
   IntakeLine,
   IntakeSessionDetail,
   IntakeSessionListResponse,
   IntakeSessionSummary,
+  OrderIntakeSyncProgressEvent,
+  RetrySyncBatchInput,
   ScanBarcodeInput,
+  SyncBatch,
   UpdateIntakeLineInput,
   UpdateIntakeSessionInput,
 } from '@surto/shared'
 import {
   createIntakeSession,
   deleteIntakeLine,
+  executeSyncBatch,
   getIntakeSession,
   listIntakeSessions,
   retryIntakeLineLookup,
+  retrySyncBatch,
   scanIntakeBarcode,
   updateIntakeLine,
   updateIntakeSession,
@@ -216,11 +222,77 @@ export function useRetryLineLookupMutation() {
   })
 }
 
+function upsertSyncBatchInSessionCache(
+  queryClient: QueryClient,
+  sessionId: string,
+  batch: SyncBatch,
+): void {
+  queryClient.setQueryData<IntakeSessionDetail>(orderIntakeKeys.session(sessionId), (prev) => {
+    if (!prev) return prev
+    const existingBatches = prev.syncBatches ?? []
+    const exists = existingBatches.some((item) => item.id === batch.id)
+    const nextBatches = exists
+      ? existingBatches.map((item) => (item.id === batch.id ? batch : item))
+      : [batch, ...existingBatches]
+    return {
+      ...prev,
+      syncBatches: nextBatches,
+      updatedAt: batch.updatedAt,
+    }
+  })
+}
+
+export function useExecuteSyncBatchMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ sessionId, input }: { sessionId: string; input: ExecuteSyncBatchInput }) =>
+      executeSyncBatch(sessionId, input),
+    onSuccess: (batch, variables) => {
+      upsertSyncBatchInSessionCache(queryClient, variables.sessionId, batch)
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.session(variables.sessionId) })
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.sessions() })
+    },
+  })
+}
+
+export function useRetrySyncBatchMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      sessionId,
+      batchId,
+      input,
+    }: {
+      sessionId: string
+      batchId: string
+      input: RetrySyncBatchInput
+    }) => retrySyncBatch(sessionId, batchId, input),
+    onSuccess: (batch, variables) => {
+      upsertSyncBatchInSessionCache(queryClient, variables.sessionId, batch)
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.session(variables.sessionId) })
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.sessions() })
+    },
+  })
+}
+
 export function useOrderIntakeCacheSync() {
   const queryClient = useQueryClient()
 
   const applyLineUpdate = (sessionId: string, line: IntakeLine) => {
     mergeLineIntoSessionCache(queryClient, sessionId, line, false)
+  }
+
+  const applySyncProgress = (event: OrderIntakeSyncProgressEvent) => {
+    if (
+      event.status === 'completed' ||
+      event.status === 'partial_error' ||
+      event.status === 'ambiguous_timeout'
+    ) {
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.session(event.sessionId) })
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.sessions() })
+    }
   }
 
   const resyncSession = (sessionId: string) => {
@@ -230,6 +302,7 @@ export function useOrderIntakeCacheSync() {
 
   return {
     applyLineUpdate,
+    applySyncProgress,
     resyncSession,
   }
 }

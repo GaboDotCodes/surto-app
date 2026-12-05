@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AlegraAuthError, AlegraUpstreamError } from './alegra.port.js'
+import {
+  AlegraAuthError,
+  AlegraTimeoutError,
+  AlegraUpstreamError,
+  isAlegraTimeoutError,
+} from './alegra.port.js'
 import { AlegraHttpAdapter } from './alegra-http.adapter.js'
 
 function jsonResponse(
@@ -397,5 +402,115 @@ describe('HTTP Edge Contract — AlegraHttpAdapter', () => {
       expect(String(error)).not.toContain('super-secret-token')
       expect(String(error)).not.toContain('tienda@sanmiguel.co')
     }
+  })
+
+  it('sends PUT /items/{id} preserving untouched price lists and including status=active on reactivation', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      jsonResponse({
+        id: '42',
+        name: 'Acetaminofén 500mg Renovado',
+        reference: '7702057000111',
+        description: 'Descripción actualizada',
+        status: 'active',
+        price: [
+          { idPriceList: '1', price: 9800 },
+          { idPriceList: '2', price: 8900 },
+        ],
+        tax: [{ id: '3' }],
+      }),
+    )
+
+    const adapter = new AlegraHttpAdapter({
+      email: 'tienda@sanmiguel.co',
+      apiToken: 'token',
+      fetch: fetchMock,
+      sleep: async () => {},
+    })
+
+    const updated = await adapter.updateItem('42', {
+      name: 'Acetaminofén 500mg Renovado',
+      description: 'Descripción actualizada',
+      status: 'active',
+      price: [
+        { idPriceList: '1', price: 9800 },
+        { idPriceList: '2', price: 8900 },
+      ],
+    })
+
+    expect(updated.status).toBe('active')
+    expect(updated.price).toEqual([
+      { idPriceList: '1', price: 9800 },
+      { idPriceList: '2', price: 8900 },
+    ])
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('https://api.alegra.com/api/v1/items/42')
+    expect(init?.method).toBe('PUT')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      name: 'Acetaminofén 500mg Renovado',
+      description: 'Descripción actualizada',
+      status: 'active',
+      price: [
+        { idPriceList: '1', price: 9800 },
+        { idPriceList: '2', price: 8900 },
+      ],
+    })
+  })
+
+  it('classifies AbortError and HTTP 504 as AlegraTimeoutError without blindly retrying non-idempotent POST writes', async () => {
+    const abortError = new DOMException('The operation was aborted', 'AbortError')
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(abortError)
+      .mockResolvedValueOnce(jsonResponse({ message: 'Gateway Timeout' }, { status: 504 }))
+
+    const adapter = new AlegraHttpAdapter({
+      email: 'tienda@sanmiguel.co',
+      apiToken: 'token',
+      fetch: fetchMock,
+      sleep: async () => {},
+      maxRetries: 3,
+    })
+
+    let createErr: unknown
+    try {
+      await adapter.createItem({
+        name: 'Vitamina C',
+        reference: '7702057999001',
+        type: 'product',
+        price: [{ idPriceList: '1', price: 12000 }],
+        inventory: {
+          unit: 'unit',
+          unitCost: 7000,
+          warehouse: [{ id: '1', initialQuantity: 3 }],
+        },
+      })
+    } catch (err) {
+      createErr = err
+    }
+
+    expect(createErr).toBeInstanceOf(AlegraTimeoutError)
+    expect(isAlegraTimeoutError(createErr)).toBe(true)
+    expect((createErr as AlegraTimeoutError).isTimeout).toBe(true)
+    // Must not blindly retry POST /items after an ambiguous timeout
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    let adjErr: unknown
+    try {
+      await adapter.createInventoryAdjustment({
+        date: '2026-12-05',
+        warehouse: { id: '1' },
+        observations: 'Surto - Sesión Pedido (abcd1234)',
+        items: [{ id: '10', quantity: 5, type: 'in', unitCost: 3000 }],
+      })
+    } catch (err) {
+      adjErr = err
+    }
+
+    expect(adjErr).toBeInstanceOf(AlegraTimeoutError)
+    expect(isAlegraTimeoutError(adjErr)).toBe(true)
+    expect((adjErr as AlegraTimeoutError).statusCode).toBe(504)
+    // Must not blindly retry POST /inventory-adjustments after HTTP 504
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

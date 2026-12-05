@@ -8,6 +8,8 @@ export const ApiErrorCodeSchema = z.enum([
   'INTERNAL_ERROR',
   'SERVICE_UNAVAILABLE',
   'UPSTREAM_ERROR',
+  'AMBIGUOUS_ADJUSTMENT_CONFIRMATION_REQUIRED',
+  'INACTIVE_ITEM_REACTIVATION_REQUIRED',
 ])
 
 export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>

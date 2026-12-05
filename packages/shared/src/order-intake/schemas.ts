@@ -6,6 +6,7 @@ import {
   AlegraStatusSchema,
 } from '../alegra/catalogs.js'
 import { AlegraIdSchema } from '../alegra/id.js'
+import { SyncBatchSchema } from './sync.js'
 
 export const IntakeSessionStatusSchema = z.enum(['open', 'completed'])
 export type IntakeSessionStatus = z.infer<typeof IntakeSessionStatusSchema>
@@ -85,6 +86,7 @@ export type IntakeLine = z.infer<typeof IntakeLineSchema>
 
 export const IntakeSessionDetailSchema = IntakeSessionSummarySchema.extend({
   lines: z.array(IntakeLineSchema),
+  syncBatches: z.array(SyncBatchSchema).default([]),
 })
 export type IntakeSessionDetail = z.infer<typeof IntakeSessionDetailSchema>
 

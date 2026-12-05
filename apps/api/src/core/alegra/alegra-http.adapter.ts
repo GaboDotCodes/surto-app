@@ -20,7 +20,12 @@ import {
   type AlegraWarehouse,
 } from '@surto/shared'
 import { z } from 'zod'
-import { AlegraAuthError, AlegraUpstreamError, type AlegraPort } from './alegra.port.js'
+import {
+  AlegraAuthError,
+  AlegraTimeoutError,
+  AlegraUpstreamError,
+  type AlegraPort,
+} from './alegra.port.js'
 
 const DEFAULT_ALEGRA_BASE_URL = 'https://api.alegra.com/api/v1'
 const DEFAULT_MAX_CONCURRENCY = 3
@@ -87,6 +92,30 @@ function parsePositiveHeaderNumber(headers: Headers, name: string): number | nul
   }
   const parsed = Number(raw.trim())
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+}
+
+function isAbortOrTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false
+  }
+  if (error.name === 'AbortError' || error.name === 'TimeoutError') {
+    return true
+  }
+  const cause = (error as { cause?: { code?: unknown; name?: unknown } }).cause
+  if (cause) {
+    if (cause.name === 'AbortError' || cause.name === 'TimeoutError') {
+      return true
+    }
+    if (
+      cause.code === 'ETIMEDOUT' ||
+      cause.code === 'UND_ERR_HEADERS_TIMEOUT' ||
+      cause.code === 'UND_ERR_BODY_TIMEOUT' ||
+      cause.code === 'UND_ERR_CONNECT_TIMEOUT'
+    ) {
+      return true
+    }
+  }
+  return /timed?\s*out|aborted/i.test(error.message)
 }
 
 function unwrapArrayPayload(payload: unknown): unknown[] {
@@ -236,7 +265,22 @@ export class AlegraHttpAdapter implements AlegraPort {
             headers,
             body: serializedBody,
           })
-        } catch {
+        } catch (err) {
+          const isTimeout = isAbortOrTimeoutError(err)
+          if (isTimeout) {
+            if (method === 'GET' && attempt < this.maxRetries) {
+              await this.sleepImpl(this.computeBackoffMs(attempt))
+              continue
+            }
+            throw new AlegraTimeoutError(
+              'Tiempo de espera agotado al comunicarse con Alegra; verifica el estado antes de reintentar',
+              504,
+            )
+          }
+          if (method === 'GET' && attempt < this.maxRetries) {
+            await this.sleepImpl(this.computeBackoffMs(attempt))
+            continue
+          }
           if (attempt < this.maxRetries) {
             await this.sleepImpl(this.computeBackoffMs(attempt))
             continue
@@ -265,6 +309,17 @@ export class AlegraHttpAdapter implements AlegraPort {
           throw new AlegraUpstreamError(
             429,
             'Alegra excedió el límite de solicitudes (429) tras los reintentos configurados',
+          )
+        }
+
+        if (response.status === 504) {
+          if (method === 'GET' && attempt < this.maxRetries) {
+            await this.sleepImpl(this.computeBackoffMs(attempt))
+            continue
+          }
+          throw new AlegraTimeoutError(
+            'Alegra no respondió a tiempo (504 Gateway Timeout); verifica el estado antes de reintentar',
+            504,
           )
         }
 
