@@ -46,6 +46,7 @@ export interface FinalReviewSlice {
   aiConfigured: ComputedRef<boolean>
   llmProvider: ComputedRef<LlmProvider>
   llmModels: ComputedRef<AiModelRouting | null>
+  defaultPriceListId: ComputedRef<string | null>
   quickTaxOptions: ComputedRef<QuickTaxOption[]>
   draftLines: ComputedRef<IntakeLine[]>
   existingPendingLines: ComputedRef<IntakeLine[]>
@@ -106,10 +107,14 @@ export function useFinalReview({
   const invoiceUploadError = ref<string | null>(null)
   const matchingInvoiceLineId = ref<string | null>(null)
 
-  const isReviewOpen = computed(() => activeView.value === 'final_review')
-  const alegraStatusQuery = useAlegraStatusQuery(isReviewOpen)
-  const settingsQuery = useOperationalSettingsQuery(isReviewOpen)
-  const catalogsQuery = useAlegraCatalogsQuery(isReviewOpen)
+  const hasActiveSession = computed(() => Boolean(activeSession.value))
+  const alegraStatusQuery = useAlegraStatusQuery(hasActiveSession)
+  const settingsQuery = useOperationalSettingsQuery(hasActiveSession)
+  const catalogsQuery = useAlegraCatalogsQuery(hasActiveSession)
+
+  const defaultPriceListId = computed<string | null>(
+    () => settingsQuery.data.value?.defaultPriceListId ?? null,
+  )
 
   const aiConfigured = computed(() => Boolean(alegraStatusQuery.data.value?.llmConfigured))
   const llmProvider = computed<LlmProvider>(
@@ -174,7 +179,9 @@ export function useFinalReview({
   })
 
   const draftLines = computed<IntakeLine[]>(() =>
-    (activeSession.value?.lines ?? []).filter((line) => line.origin === 'local_draft'),
+    (activeSession.value?.lines ?? []).filter(
+      (line) => line.origin === 'local_draft' && line.alegraLookupStatus !== 'error',
+    ),
   )
 
   const existingPendingLines = computed<IntakeLine[]>(() =>
@@ -441,6 +448,7 @@ export function useFinalReview({
     aiConfigured,
     llmProvider,
     llmModels,
+    defaultPriceListId,
     quickTaxOptions,
     draftLines,
     existingPendingLines,

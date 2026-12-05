@@ -22,7 +22,7 @@ import {
 } from './core/lookup/product-lookup.port.js'
 import { SerperLookupAdapter } from './core/lookup/serper-lookup.adapter.js'
 import { TavilyLookupAdapter } from './core/lookup/tavily-lookup.adapter.js'
-import { createIntakeWorker, type IntakeWorker } from './core/queue/intake-worker.js'
+import { createIntakeWorker, type IntakeWorker } from './modules/order-intake/intake-worker.js'
 import type { DatabaseClient } from './db/client.js'
 import { createHealthRoutes } from './modules/health/health.routes.js'
 import { createInvoiceService } from './modules/order-intake/invoice.service.js'

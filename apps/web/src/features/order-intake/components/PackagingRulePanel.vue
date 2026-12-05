@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { IntakeLine } from '@surto/shared'
 import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
+import { formatCop } from '@/utils/formatters'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
 
 export interface PackagingRulePanelProps {
@@ -23,17 +24,6 @@ const {
   dismissPackHint,
   applyProratedUnitPrice,
 } = useOrderIntakeContext()
-
-const copFormatter = new Intl.NumberFormat('es-CO', {
-  style: 'currency',
-  currency: 'COP',
-  maximumFractionDigits: 0,
-})
-
-function formatCop(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return 'Sin definir'
-  return copFormatter.format(value)
-}
 
 const isFormOpen = ref(false)
 const useSameBarcode = ref(false)

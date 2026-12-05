@@ -12,6 +12,7 @@ import type {
 } from '@surto/shared'
 import * as orderIntakeApi from '@/api/orderIntakeApi'
 import * as settingsApi from '@/api/settingsApi'
+import { installFakeEventSource } from '@/test-utils/fakeEventSource'
 import OrderIntakeView from './OrderIntakeView.vue'
 
 function makeLine(
@@ -78,7 +79,7 @@ function makeSuggestion(
 
 function setupLayer1Mocks(initialSession: IntakeSessionDetail) {
   let currentSession = structuredClone(initialSession)
-  let sseHandler: ((event: OrderIntakeSseEvent) => void) | null = null
+  const eventSource = installFakeEventSource()
 
   const toSummary = (detail: IntakeSessionDetail): IntakeSessionSummary => ({
     id: detail.id,
@@ -135,13 +136,7 @@ function setupLayer1Mocks(initialSession: IntakeSessionDetail) {
       return structuredClone(line)
     })
 
-  vi.spyOn(orderIntakeApi, 'subscribeToSessionEvents').mockImplementation((_sessionId, handlers) => {
-    sseHandler = handlers.onEvent
-    handlers.onStatusChange?.('connected')
-    return () => {
-      sseHandler = null
-    }
-  })
+  // EventSource is stubbed via installFakeEventSource() above
 
   vi.spyOn(settingsApi, 'getAlegraStatus').mockResolvedValue({
     connected: true,
@@ -176,7 +171,6 @@ function setupLayer1Mocks(initialSession: IntakeSessionDetail) {
   })
 
   const emitSseEvent = (event: OrderIntakeSseEvent) => {
-    if (!sseHandler) throw new Error('No active SSE listener')
     if (event.type === 'line_updated') {
       currentSession = {
         ...currentSession,
@@ -185,7 +179,7 @@ function setupLayer1Mocks(initialSession: IntakeSessionDetail) {
         ),
       }
     }
-    sseHandler(event)
+    eventSource.emitEvent(currentSession.id, event)
   }
 
   return {
@@ -230,6 +224,7 @@ describe('Seam 2 — Web Enrichment UI, Existing Toggle, Price Comparison & Meta
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     document.body.innerHTML = ''
   })

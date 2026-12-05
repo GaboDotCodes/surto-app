@@ -9,8 +9,10 @@ import {
 } from '@surto/shared'
 import { createAppRuntime, type AppRuntime } from '../../app.js'
 import { loadEnv } from '../../config/env.js'
+import { FakeAiAdapter } from '../../core/ai/fake-ai.adapter.js'
 import { AlegraTimeoutError, AlegraUpstreamError } from '../../core/alegra/alegra.port.js'
 import { FakeAlegraAdapter } from '../../core/alegra/fake-alegra.adapter.js'
+import { FakeProductLookupAdapter } from '../../core/lookup/fake-lookup.adapter.js'
 import { createDatabase, type DatabaseClient } from '../../db/client.js'
 
 interface TestHarness {
@@ -831,5 +833,168 @@ describe('Seam 1 — Lote de Sincronización (/api/addons/order-intake/sessions/
     })
     expect(closedRes.status).toBe(409)
     expect(ApiErrorResponseSchema.parse(await closedRes.json()).error.code).toBe('CONFLICT')
+  })
+
+  it('blocks syncing lines whose Alegra lookup failed (alegraLookupStatus=error) so POST /items is never sent for unverified barcodes', async () => {
+    const dbClient = createDatabase(':memory:')
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      DATABASE_PATH: ':memory:',
+      ALEGRA_DEFAULT_WAREHOUSE_ID: '1',
+      ALEGRA_DEFAULT_PRICE_LIST_ID: '1',
+    })
+    const alegraPort = new FakeAlegraAdapter({ items: [] })
+    alegraPort.findItemByReference = async () => {
+      throw new AlegraUpstreamError(503, 'Alegra temporalmente no disponible')
+    }
+    const runtime = createAppRuntime({ dbClient, env, alegraPort })
+    const harness: TestHarness = { runtime, dbClient, alegraPort }
+    harnesses.push(harness)
+
+    const { app, worker } = runtime
+    const sessionRes = await app.request('/api/addons/order-intake/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'Lookup con error' }),
+    })
+    const session = IntakeSessionDetailSchema.parse(await sessionRes.json())
+
+    const scanRes = await app.request(`/api/addons/order-intake/sessions/${session.id}/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ barcode: '7709999888777' }),
+    })
+    const line = ScanBarcodeResponseSchema.parse(await scanRes.json()).line
+    await worker.waitForIdle()
+
+    // Even if operator fills draft fields, errored Alegra lookup must block sync
+    await app.request(`/api/addons/order-intake/sessions/${session.id}/lines/${line.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draftName: 'Producto No Verificado', draftSalePrice: 12000 }),
+    })
+
+    const detail = IntakeSessionDetailSchema.parse(
+      await (await app.request(`/api/addons/order-intake/sessions/${session.id}`)).json(),
+    )
+    expect(detail.lines[0]?.alegraLookupStatus).toBe('error')
+
+    const syncRes = await app.request(`/api/addons/order-intake/sessions/${session.id}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(syncRes.status).toBe(409)
+    const err = ApiErrorResponseSchema.parse(await syncRes.json())
+    expect(err.error.code).toBe('CONFLICT')
+    expect(alegraPort.createdInputs).toHaveLength(0)
+  })
+
+  it('rejects syncing a Borrador de Producto with unconfirmed AI IVA suggestion until explicitly confirmed', async () => {
+    const dbClient = createDatabase(':memory:')
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      DATABASE_PATH: ':memory:',
+      ALEGRA_DEFAULT_WAREHOUSE_ID: '1',
+      ALEGRA_DEFAULT_PRICE_LIST_ID: '1',
+    })
+    const alegraPort = new FakeAlegraAdapter({ items: [] })
+    const productLookupPort = new FakeProductLookupAdapter({
+      suggestions: {
+        '7708888111222': {
+          barcode: '7708888111222',
+          title: 'Vitamina C 500mg Caja x 10',
+          presentation: 'Caja x 10',
+          description: 'Suplemento',
+          imageUrl: null,
+          averagePriceCop: 14500,
+          minPriceCop: 14000,
+          maxPriceCop: 15000,
+          sourceCount: 2,
+          sources: [],
+          provider: 'fake',
+          detectedPackHint: null,
+          fetchedAt: '2026-12-05T12:00:00.000Z',
+        },
+      },
+    })
+    const aiAssistantPort = new FakeAiAdapter({
+      provider: 'gemini',
+      taxByBarcode: {
+        '7708888111222': {
+          taxPercent: 0,
+          rationale: 'Medicamento excluido de IVA',
+          confidence: 'high',
+        },
+      },
+    })
+    const runtime = createAppRuntime({
+      dbClient,
+      env,
+      alegraPort,
+      productLookupPort,
+      aiAssistantPort,
+    })
+    harnesses.push({ runtime, dbClient, alegraPort })
+
+    const { app, worker } = runtime
+
+    await app.request('/api/settings/defaults', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        defaultWarehouseId: '1',
+        defaultPriceListId: '1',
+        taxZeroId: '1',
+        taxFiveId: '2',
+        taxNineteenId: '3',
+        metadataSimilarityThreshold: 0.45,
+      }),
+    })
+
+    const sessionRes = await app.request('/api/addons/order-intake/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'IVA IA sin confirmar' }),
+    })
+    const session = IntakeSessionDetailSchema.parse(await sessionRes.json())
+
+    const scanRes = await app.request(`/api/addons/order-intake/sessions/${session.id}/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ barcode: '7708888111222' }),
+    })
+    const line = ScanBarcodeResponseSchema.parse(await scanRes.json()).line
+    await worker.waitForIdle()
+
+    // Attempt to sync BEFORE confirming AI IVA -> blocked with 400 VALIDATION_ERROR
+    const blockedRes = await app.request(`/api/addons/order-intake/sessions/${session.id}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(blockedRes.status).toBe(400)
+    const blockedErr = ApiErrorResponseSchema.parse(await blockedRes.json())
+    expect(blockedErr.error.code).toBe('VALIDATION_ERROR')
+    expect(blockedErr.error.message).toContain('Confirma el IVA sugerido por IA antes de sincronizar')
+    expect(alegraPort.createdInputs).toHaveLength(0)
+
+    // Confirm AI IVA -> sync now succeeds
+    await app.request(`/api/addons/order-intake/sessions/${session.id}/lines/${line.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmAiTaxSuggestion: true }),
+    })
+
+    const okRes = await app.request(`/api/addons/order-intake/sessions/${session.id}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(okRes.status).toBe(200)
+    const batch = SyncBatchSchema.parse(await okRes.json())
+    expect(batch.status).toBe('completed')
+    expect(alegraPort.createdInputs).toHaveLength(1)
+    expect(alegraPort.createdInputs[0]?.tax).toEqual([{ id: '1' }])
   })
 })

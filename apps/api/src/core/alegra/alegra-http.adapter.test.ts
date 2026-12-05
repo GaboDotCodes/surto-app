@@ -513,4 +513,53 @@ describe('HTTP Edge Contract — AlegraHttpAdapter', () => {
     // Must not blindly retry POST /inventory-adjustments after HTTP 504
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
+
+  it('never retries non-idempotent POST /items or POST /inventory-adjustments on 5xx or network errors (while GET still retries)', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      // 1. POST /items -> HTTP 500 (must fail immediately after 1 attempt)
+      .mockResolvedValueOnce(jsonResponse({ message: 'Internal Server Error' }, { status: 500 }))
+      // 2. POST /inventory-adjustments -> network error (must fail immediately after 1 attempt)
+      .mockRejectedValueOnce(new TypeError('fetch failed: ECONNRESET'))
+      // 3. GET /company -> network error then 200 (GET retries)
+      .mockRejectedValueOnce(new TypeError('fetch failed: transient socket'))
+      .mockResolvedValueOnce(jsonResponse({ id: '1', name: 'San Miguel' }))
+
+    const adapter = new AlegraHttpAdapter({
+      email: 'tienda@sanmiguel.co',
+      apiToken: 'token',
+      fetch: fetchMock,
+      sleep: async () => {},
+      maxRetries: 3,
+    })
+
+    await expect(
+      adapter.createItem({
+        name: 'Vitamina D',
+        reference: '7702057999002',
+        type: 'product',
+        price: [{ idPriceList: '1', price: 18000 }],
+        inventory: {
+          unit: 'unit',
+          unitCost: 11000,
+          warehouse: [{ id: '1', initialQuantity: 2 }],
+        },
+      }),
+    ).rejects.toThrow(AlegraUpstreamError)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await expect(
+      adapter.createInventoryAdjustment({
+        date: '2026-12-05',
+        warehouse: { id: '1' },
+        observations: 'Surto - Sesión Pedido (abcd1234)',
+        items: [{ id: '10', quantity: 5, type: 'in', unitCost: 3000 }],
+      }),
+    ).rejects.toThrow(AlegraUpstreamError)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    const company = await adapter.getCompany()
+    expect(company.name).toBe('San Miguel')
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
 })

@@ -13,6 +13,7 @@ import type {
 } from '@surto/shared'
 import * as orderIntakeApi from '@/api/orderIntakeApi'
 import * as settingsApi from '@/api/settingsApi'
+import { installFakeEventSource } from '@/test-utils/fakeEventSource'
 import OrderIntakeView from './OrderIntakeView.vue'
 
 function makeLine(
@@ -75,14 +76,7 @@ function setupLayer1Mocks(session: IntakeSessionDetail) {
   vi.spyOn(orderIntakeApi, 'getIntakeSession').mockImplementation(async () =>
     structuredClone(currentSession),
   )
-  let sseEventHandler: ((event: OrderIntakeSseEvent) => void) | null = null
-  vi.spyOn(orderIntakeApi, 'subscribeToSessionEvents').mockImplementation((_id, handlers) => {
-    sseEventHandler = handlers.onEvent
-    handlers.onStatusChange?.('connected')
-    return () => {
-      sseEventHandler = null
-    }
-  })
+  const eventSource = installFakeEventSource()
 
   const updateLineSpy = vi
     .spyOn(orderIntakeApi, 'updateIntakeLine')
@@ -180,11 +174,23 @@ function setupLayer1Mocks(session: IntakeSessionDetail) {
     ],
   })
 
+  const retryLookupSpy = vi
+    .spyOn(orderIntakeApi, 'retryIntakeLineLookup')
+    .mockImplementation(async (_sessionId: string, lineId: string) => {
+      const line = currentSession.lines.find((l) => l.id === lineId)
+      if (!line) throw new Error('Line not found')
+      line.alegraLookupStatus = 'pending'
+      line.alegraLookupError = null
+      line.updatedAt = new Date().toISOString()
+      return structuredClone(line)
+    })
+
   return {
     updateLineSpy,
     executeSyncSpy,
     retrySyncSpy,
-    emitSse: (event: OrderIntakeSseEvent) => sseEventHandler?.(event),
+    retryLookupSpy,
+    emitSse: (event: OrderIntakeSseEvent) => eventSource.emitEvent(currentSession.id, event),
     getSession: () => currentSession,
   }
 }
@@ -221,6 +227,7 @@ describe('Seam 2 — Revisión Final y Lote de Sincronización (Vue 3 4-Layer)',
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
@@ -512,6 +519,114 @@ describe('Seam 2 — Revisión Final y Lote de Sincronización (Vue 3 4-Layer)',
     expect(wrapper.find('[data-testid="sync-progress-banner"]').text()).toContain(
       'Creando Borrador de Producto...',
     )
+
+    wrapper.unmount()
+  })
+
+  it('classifies errored Alegra lookups ONLY under Errores y Reintentos with 1-click retry, highlights unconfirmed AI IVA drafts, and allows editing unitCost on existing Productos de Alegra', async () => {
+    const erroredLookupLine = makeLine({
+      id: 'line-lookup-err',
+      sessionId: 'session-review-fixes',
+      barcode: '7709999000111',
+      origin: 'local_draft',
+      alegraLookupStatus: 'error',
+      alegraLookupError: 'Alegra temporalmente no disponible (503)',
+      draftName: 'Producto Fallido',
+      draftSalePrice: 12000,
+    })
+
+    const unconfirmedAiDraft = makeLine({
+      id: 'line-ai-iva',
+      sessionId: 'session-review-fixes',
+      barcode: '7709999000222',
+      origin: 'local_draft',
+      alegraLookupStatus: 'no_match',
+      draftName: 'Vitamina C 500mg',
+      draftSalePrice: 14500,
+      draftUnitCost: 8500,
+      draftTaxId: '1',
+      taxSource: 'ai_suggested',
+      aiTaxSuggestion: {
+        taxPercent: 0,
+        alegraTaxId: '1',
+        rationale: 'Medicamento excluido de IVA',
+        confidence: 'high',
+        modelUsed: 'gemini-2.5-flash',
+        confirmed: false,
+      },
+    })
+
+    const existingProduct = makeLine({
+      id: 'line-existing-cost',
+      sessionId: 'session-review-fixes',
+      barcode: '7709999000333',
+      origin: 'alegra_existing',
+      alegraItemId: '991',
+      alegraLookupStatus: 'ready',
+      scannedQuantity: 6,
+      syncedQuantity: 0,
+      draftUnitCost: null,
+      alegraSnapshot: {
+        name: 'Alcohol Antiséptico 350ml',
+        description: null,
+        price: [{ idPriceList: '1', name: 'General', price: 6500 }],
+        unitCost: 3400,
+        taxes: [{ id: '1', name: 'Exento (0%)', percentage: 0 }],
+        status: 'active',
+        warehouses: [],
+        availableQuantity: 4,
+      },
+    })
+
+    const session: IntakeSessionDetail = {
+      id: 'session-review-fixes',
+      label: 'Revisión Fixes',
+      status: 'open',
+      mode: 'auto',
+      enrichExistingEnabled: false,
+      lineCount: 3,
+      totalUnits: 8,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+      lines: [erroredLookupLine, unconfirmedAiDraft, existingProduct],
+      syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
+    }
+
+    const mocks = setupLayer1Mocks(session)
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('[data-testid="open-final-review-btn"]').trigger('click')
+    await flushPromises()
+
+    // #9 UI: errored lookup is NOT in Borradores de Producto; it IS in Errores y Reintentos with 1-click retry
+    expect(wrapper.find('[data-testid="draft-review-card-line-lookup-err"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="final-review-errors"]').text()).toContain('7709999000111')
+    const retryBtn = wrapper.find('[data-testid="retry-alegra-lookup-line-lookup-err"]')
+    expect(retryBtn.exists()).toBe(true)
+    expect(retryBtn.text()).toContain('Reintentar consulta Alegra')
+    await retryBtn.trigger('click')
+    await flushPromises()
+    expect(mocks.retryLookupSpy).toHaveBeenCalledWith('session-review-fixes', 'line-lookup-err')
+
+    // #10 UI: unconfirmed AI IVA draft clearly highlighted with badge + 1-click Confirmar IVA button
+    expect(wrapper.find('[data-testid="unconfirmed-ai-tax-badge-line-ai-iva"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="confirm-ai-tax-btn-line-ai-iva"]').exists()).toBe(true)
+
+    // #11: existing Producto de Alegra has editable unitCost defaulting to alegraSnapshot.unitCost (3400)
+    const existingCostInput = wrapper.find('[data-testid="existing-unit-cost-line-existing-cost"]')
+    expect(existingCostInput.exists()).toBe(true)
+    expect((existingCostInput.element as HTMLInputElement).value).toBe('3400')
+
+    await existingCostInput.setValue('3950')
+    await existingCostInput.trigger('change')
+    await flushPromises()
+
+    expect(mocks.updateLineSpy).toHaveBeenCalledWith('session-review-fixes', 'line-existing-cost', {
+      draftUnitCost: 3950,
+    })
 
     wrapper.unmount()
   })

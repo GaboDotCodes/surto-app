@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ShellHealthTone } from '@/features/shell/composables/useAppShell'
+
+export type StatusIndicatorTone =
+  | 'healthy'
+  | 'degraded'
+  | 'offline'
+  | 'checking'
+  | 'success'
+  | 'warning'
+  | 'danger'
+  | 'neutral'
 
 export interface StatusIndicatorProps {
-  tone: ShellHealthTone
+  tone: StatusIndicatorTone
   label: string
   detail?: string
 }
@@ -12,12 +21,16 @@ const props = defineProps<StatusIndicatorProps>()
 
 const dotClass = computed(() => {
   switch (props.tone) {
+    case 'healthy':
     case 'success':
       return 'bg-emerald-500 ring-emerald-500/25'
+    case 'degraded':
     case 'warning':
       return 'bg-amber-500 ring-amber-500/25'
+    case 'offline':
     case 'danger':
       return 'bg-rose-500 ring-rose-500/25'
+    case 'checking':
     case 'neutral':
       return 'bg-slate-400 ring-slate-400/25 animate-pulse'
   }

@@ -11,6 +11,7 @@ import type {
 } from '@surto/shared'
 import * as orderIntakeApi from '@/api/orderIntakeApi'
 import * as settingsApi from '@/api/settingsApi'
+import { installFakeEventSource } from '@/test-utils/fakeEventSource'
 import OrderIntakeView from './OrderIntakeView.vue'
 
 function makeLine(
@@ -87,12 +88,7 @@ function setupLayer1Mocks(options: {
     structuredClone(currentSession),
   )
 
-  vi.spyOn(orderIntakeApi, 'subscribeToSessionEvents').mockImplementation((_sessionId, handlers) => {
-    handlers.onStatusChange?.('connected')
-    return () => {
-      handlers.onStatusChange?.('disconnected')
-    }
-  })
+  installFakeEventSource()
 
   const updateLineSpy = vi
     .spyOn(orderIntakeApi, 'updateIntakeLine')
@@ -167,6 +163,7 @@ function mountOrderIntakeView() {
 
 describe('Seam 2 — Asistencia IA Opcional en OrderIntakeView (Capa 3 + Capa 4 + provide/inject)', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -270,6 +267,8 @@ describe('Seam 2 — Asistencia IA Opcional en OrderIntakeView (Capa 3 + Capa 4 
         matchedCount: 1,
         discrepancyCount: 0,
         unmatchedInvoiceLinesCount: 0,
+        unmatchedScannedLinesCount: 0,
+        unmatchedScannedLines: [],
         hasDiscrepancies: false,
       },
       createdAt: '2026-12-05T12:05:00.000Z',

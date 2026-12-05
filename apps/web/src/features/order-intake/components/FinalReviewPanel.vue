@@ -4,6 +4,7 @@ import type { IntakeLine, SyncBatch } from '@surto/shared'
 import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
+import { formatCop, parseOptionalNumber, resolveAlegraDisplayPrice } from '@/utils/formatters'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
 import PackagingRulePanel from './PackagingRulePanel.vue'
 import SupplierInvoicePanel from './SupplierInvoicePanel.vue'
@@ -13,7 +14,9 @@ const {
   activeSession,
   isSessionReadonly,
   errorMessage,
+  retryingLineId,
   enrichingLineId,
+  defaultPriceListId,
   quickTaxOptions,
   draftLines,
   existingPendingLines,
@@ -57,34 +60,26 @@ interface LocalLineForm {
 
 const localForms = reactive<Record<string, LocalLineForm>>({})
 
-const copFormatter = new Intl.NumberFormat('es-CO', {
-  style: 'currency',
-  currency: 'COP',
-  maximumFractionDigits: 0,
-})
-
-function formatCop(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return 'Sin definir'
-  return copFormatter.format(value)
+function resolveInitialUnitCost(line: IntakeLine): string {
+  if (line.draftUnitCost != null) return String(line.draftUnitCost)
+  if (line.alegraSnapshot?.unitCost != null) return String(line.alegraSnapshot.unitCost)
+  if (line.origin === 'alegra_existing') return '0'
+  return ''
 }
 
 function getFormForLine(line: IntakeLine): LocalLineForm {
   if (!localForms[line.id]) {
+    const alegraPrice = resolveAlegraDisplayPrice(line.alegraSnapshot, defaultPriceListId.value)
     localForms[line.id] = {
       draftName: line.draftName ?? line.alegraSnapshot?.name ?? '',
       draftDescription: line.draftDescription ?? line.alegraSnapshot?.description ?? '',
       draftSalePrice:
         line.draftSalePrice != null
           ? String(line.draftSalePrice)
-          : line.alegraSnapshot?.price[0]?.price != null
-            ? String(line.alegraSnapshot.price[0].price)
+          : alegraPrice != null
+            ? String(alegraPrice)
             : '',
-      draftUnitCost:
-        line.draftUnitCost != null
-          ? String(line.draftUnitCost)
-          : line.alegraSnapshot?.unitCost != null
-            ? String(line.alegraSnapshot.unitCost)
-            : '',
+      draftUnitCost: resolveInitialUnitCost(line),
     }
   }
   return localForms[line.id]!
@@ -120,16 +115,19 @@ watch(
   { immediate: true },
 )
 
-function parseOptionalNumber(raw: string | number | null | undefined): number | null {
-  if (raw === null || raw === undefined) return null
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw >= 0 ? raw : null
+watch(defaultPriceListId, (nextPriceListId) => {
+  const lines = activeSession.value?.lines
+  if (!lines || !nextPriceListId) return
+  for (const line of lines) {
+    if (line.draftSalePrice != null || !line.alegraSnapshot) continue
+    const form = localForms[line.id]
+    if (!form) continue
+    const resolvedPrice = resolveAlegraDisplayPrice(line.alegraSnapshot, nextPriceListId)
+    if (resolvedPrice != null) {
+      form.draftSalePrice = String(resolvedPrice)
+    }
   }
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  const parsed = Number(trimmed)
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
-}
+})
 
 async function saveQuickEdit(line: IntakeLine) {
   if (isSessionReadonly.value) return
@@ -140,6 +138,21 @@ async function saveQuickEdit(line: IntakeLine) {
     draftSalePrice: parseOptionalNumber(form.draftSalePrice),
     draftUnitCost: parseOptionalNumber(form.draftUnitCost),
   })
+}
+
+async function onExistingUnitCostChange(line: IntakeLine) {
+  if (isSessionReadonly.value) return
+  const form = getFormForLine(line)
+  const parsed = parseOptionalNumber(form.draftUnitCost)
+  if (parsed === null) {
+    form.draftUnitCost = resolveInitialUnitCost(line)
+    return
+  }
+  await updateLineDraft(line.id, { draftUnitCost: parsed })
+}
+
+function hasUnconfirmedAiTax(line: IntakeLine): boolean {
+  return line.taxSource === 'ai_suggested' && line.aiTaxSuggestion?.confirmed !== true
 }
 
 async function toggleApprovedChanges(line: IntakeLine, checked: boolean) {
@@ -437,7 +450,12 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
           v-for="line in draftLines"
           :key="line.id"
           :data-testid="`draft-review-card-${line.id}`"
-          class="space-y-3 rounded-lg border border-slate-200 bg-white p-4"
+          class="space-y-3 rounded-lg border p-4"
+          :class="
+            hasUnconfirmedAiTax(line)
+              ? 'border-amber-300 bg-amber-50/20'
+              : 'border-slate-200 bg-white'
+          "
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
@@ -457,9 +475,18 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
               <BaseBadge tone="neutral">Cantidad inicial: {{ line.scannedQuantity }} uds.</BaseBadge>
             </label>
 
-            <BaseBadge v-if="!line.draftName || line.draftSalePrice == null" tone="danger">
-              Falta nombre o precio de venta
-            </BaseBadge>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <BaseBadge
+                v-if="hasUnconfirmedAiTax(line)"
+                :data-testid="`unconfirmed-ai-tax-badge-${line.id}`"
+                tone="warning"
+              >
+                Confirmar IVA antes de sincronizar
+              </BaseBadge>
+              <BaseBadge v-if="!line.draftName || line.draftSalePrice == null" tone="danger">
+                Falta nombre o precio de venta
+              </BaseBadge>
+            </div>
           </div>
 
           <div
@@ -501,6 +528,7 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
           <WebSuggestionCard
             v-if="line.webEnrichStatus !== 'idle'"
             :line="line"
+            :default-price-list-id="defaultPriceListId"
             :readonly="isSessionReadonly"
             :enriching="enrichingLineId === line.id"
             @enrich="triggerLineEnrich(line.id)"
@@ -675,16 +703,22 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
               </BaseBadge>
             </label>
 
-            <div class="flex flex-wrap items-center gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-3 text-xs">
               <BaseBadge v-if="line.scannedQuantity > line.syncedQuantity" tone="info">
                 Delta: +{{ line.scannedQuantity - line.syncedQuantity }} uds.
               </BaseBadge>
-              <span class="text-slate-500">
-                Costo ajuste:
-                <strong class="text-slate-800">
-                  {{ formatCop(line.draftUnitCost ?? line.alegraSnapshot?.unitCost ?? 0) }}
-                </strong>
-              </span>
+              <label class="inline-flex items-center gap-1.5 text-slate-600">
+                <span class="font-medium">Costo ajuste (COP):</span>
+                <input
+                  :data-testid="`existing-unit-cost-${line.id}`"
+                  v-model="getFormForLine(line).draftUnitCost"
+                  type="number"
+                  min="0"
+                  :disabled="isSessionReadonly"
+                  class="w-28 rounded-md border border-slate-300 bg-white px-2 py-1 text-right text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none disabled:bg-slate-100"
+                  @change="onExistingUnitCostChange(line)"
+                />
+              </label>
             </div>
           </div>
 
@@ -716,6 +750,7 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
 
           <WebSuggestionCard
             :line="line"
+            :default-price-list-id="defaultPriceListId"
             :readonly="isSessionReadonly"
             :enriching="enrichingLineId === line.id"
             @enrich="triggerLineEnrich(line.id)"
@@ -830,12 +865,14 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
           </div>
           <BaseButton
             v-if="line.alegraLookupStatus === 'error'"
+            :data-testid="`retry-alegra-lookup-${line.id}`"
             variant="secondary"
             size="sm"
+            :loading="retryingLineId === line.id"
             :disabled="isSessionReadonly"
             @click="retryLineLookup(line)"
           >
-            Reintentar consulta
+            Reintentar consulta Alegra
           </BaseButton>
         </li>
       </ul>

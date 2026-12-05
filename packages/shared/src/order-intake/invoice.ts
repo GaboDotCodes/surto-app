@@ -65,11 +65,21 @@ export const SupplierInvoiceLineSchema = z.object({
 })
 export type SupplierInvoiceLine = z.infer<typeof SupplierInvoiceLineSchema>
 
+export const UnmatchedScannedLineSchema = z.object({
+  intakeLineId: z.string().min(1),
+  barcode: z.string().min(1),
+  name: z.string().nullable(),
+  scannedQuantity: z.number().int().min(0),
+})
+export type UnmatchedScannedLine = z.infer<typeof UnmatchedScannedLineSchema>
+
 export const SupplierInvoiceReconciliationSchema = z.object({
   totalInvoiceLines: z.number().int().min(0),
   matchedCount: z.number().int().min(0),
   discrepancyCount: z.number().int().min(0),
   unmatchedInvoiceLinesCount: z.number().int().min(0),
+  unmatchedScannedLinesCount: z.number().int().min(0).default(0),
+  unmatchedScannedLines: z.array(UnmatchedScannedLineSchema).default([]),
   hasDiscrepancies: z.boolean(),
 })
 export type SupplierInvoiceReconciliation = z.infer<typeof SupplierInvoiceReconciliationSchema>

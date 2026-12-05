@@ -20,7 +20,7 @@ import {
 } from '../../core/events/session-event-bus.js'
 import { ApiError } from '../../core/http/error-handler.js'
 import { validate } from '../../core/http/validate.js'
-import type { IntakeWorker } from '../../core/queue/intake-worker.js'
+import type { IntakeWorker } from './intake-worker.js'
 import type { DatabaseClient } from '../../db/client.js'
 import type { InvoiceService } from './invoice.service.js'
 import { createOrderIntakeRepository } from './order-intake.repository.js'
