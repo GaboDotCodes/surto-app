@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import dotenv from 'dotenv'
-import { createApp } from './app.js'
+import { createAppRuntime } from './app.js'
 import { loadEnv } from './config/env.js'
 import { createDatabase } from './db/client.js'
 
@@ -19,7 +19,7 @@ if (fs.existsSync(workspaceRootEnv)) {
 
 const env = loadEnv()
 const dbClient = createDatabase(env.DATABASE_PATH)
-const app = createApp({ dbClient, env })
+const { app, worker } = createAppRuntime({ dbClient, env })
 
 const server = serve(
   {
@@ -32,10 +32,12 @@ const server = serve(
 )
 
 const shutdown = () => {
-  console.info('[surto-api] Cerrando servidor y base de datos SQLite...')
-  server.close(() => {
-    dbClient.close()
-    process.exit(0)
+  console.info('[surto-api] Cerrando servidor, worker y base de datos SQLite...')
+  void worker.stop().finally(() => {
+    server.close(() => {
+      dbClient.close()
+      process.exit(0)
+    })
   })
 }
 

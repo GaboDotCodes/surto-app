@@ -6,6 +6,8 @@ import type {
   IntakeLine,
   IntakeSessionDetail,
   IntakeSessionSummary,
+  OrderIntakeSseEvent,
+  SseConnectionStatus,
   UpdateIntakeLineInput,
   UpdateIntakeSessionInput,
 } from '@surto/shared'
@@ -30,6 +32,7 @@ function makeLine(overrides: Partial<IntakeLine> & Pick<IntakeLine, 'id' | 'sess
     draftTaxId: null,
     taxSource: null,
     alegraSnapshotJson: null,
+    alegraSnapshot: null,
     webSuggestionJson: null,
     hasMetadataWarning: false,
     approvedChanges: false,
@@ -137,6 +140,7 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
         id: `line-${seq++}`,
         sessionId,
         barcode,
+        alegraLookupStatus: 'pending',
         createdAt: now,
         updatedAt: now,
       })
@@ -144,6 +148,66 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
       found.updatedAt = now
       return { line: structuredClone(created), isNew: true }
     })
+
+  const retryLookupSpy = vi
+    .spyOn(orderIntakeApi, 'retryIntakeLineLookup')
+    .mockImplementation(async (sessionId: string, lineId: string) => {
+      const found = sessions.get(sessionId)
+      if (!found) throw new Error('Sesión de Ingreso no encontrada')
+      const line = found.lines.find((item) => item.id === lineId)
+      if (!line) throw new Error('Línea de Ingreso no encontrada')
+      line.alegraLookupStatus = 'pending'
+      line.alegraLookupError = null
+      line.updatedAt = new Date().toISOString()
+      return structuredClone(line)
+    })
+
+  const sseSubscriptions = new Map<
+    string,
+    {
+      onEvent: (event: OrderIntakeSseEvent) => void
+      onReconnect?: () => void
+      onStatusChange?: (status: SseConnectionStatus) => void
+      closed: boolean
+    }
+  >()
+
+  const subscribeSseSpy = vi
+    .spyOn(orderIntakeApi, 'subscribeToSessionEvents')
+    .mockImplementation((sessionId, handlers) => {
+      const sub = {
+        onEvent: handlers.onEvent,
+        onReconnect: handlers.onReconnect,
+        onStatusChange: handlers.onStatusChange,
+        closed: false,
+      }
+      sseSubscriptions.set(sessionId, sub)
+      handlers.onStatusChange?.('connected')
+      return () => {
+        sub.closed = true
+        if (sseSubscriptions.get(sessionId) === sub) {
+          sseSubscriptions.delete(sessionId)
+        }
+      }
+    })
+
+  const emitSseEvent = (sessionId: string, event: OrderIntakeSseEvent) => {
+    const sub = sseSubscriptions.get(sessionId)
+    if (!sub || sub.closed) {
+      throw new Error(`No active SSE subscription for session ${sessionId}`)
+    }
+    sub.onEvent(event)
+  }
+
+  const triggerSseReconnect = (sessionId: string) => {
+    const sub = sseSubscriptions.get(sessionId)
+    if (!sub || sub.closed) {
+      throw new Error(`No active SSE subscription for session ${sessionId}`)
+    }
+    sub.onStatusChange?.('reconnecting')
+    sub.onStatusChange?.('connected')
+    sub.onReconnect?.()
+  }
 
   const updateLineSpy = vi
     .spyOn(orderIntakeApi, 'updateIntakeLine')
@@ -180,6 +244,11 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
     getSpy,
     updateSessionSpy,
     scanSpy,
+    retryLookupSpy,
+    subscribeSseSpy,
+    emitSseEvent,
+    triggerSseReconnect,
+    sseSubscriptions,
     updateLineSpy,
     deleteLineSpy,
   }
@@ -504,5 +573,138 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
     expect(wrapper.text()).toContain('Ibuprofeno 400mg')
 
     wrapper.unmount()
+  })
+
+  it('updates TanStack Vue Query cache and lookup badges live via SSE without refetch, renders Alegra snapshot in Modo Asistido and Modo Auto, resyncs on reconnect, and supports retry on error', async () => {
+    const initialSession: IntakeSessionDetail = {
+      id: 'session-sse',
+      label: 'Recepción En Vivo',
+      status: 'open',
+      mode: 'assisted',
+      enrichExistingEnabled: false,
+      lineCount: 0,
+      totalUnits: 0,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+      lines: [],
+    }
+
+    const backend = createFakeOrderIntakeBackend([initialSession])
+    const wrapper = mountOrderIntakeView()
+    await flushPromises()
+
+    expect(backend.subscribeSseSpy).toHaveBeenCalledWith('session-sse', expect.any(Object))
+
+    // 1. Scan a new barcode -> shows 'Consultando Alegra...'
+    await wrapper.find('[data-testid="manual-barcode-input"]').setValue('7702057011234')
+    await wrapper.find('[data-testid="manual-scan-submit-btn"]').trigger('submit')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Consultando Alegra...')
+
+    const scannedLine = backend.sessions.get('session-sse')!.lines[0]!
+    const getCallsBeforeSse = backend.getSpy.mock.calls.length
+
+    // 2. Live SSE line_updated arrives with an inactive Producto de Alegra snapshot
+    const resolvedLine: IntakeLine = {
+      ...scannedLine,
+      origin: 'alegra_existing',
+      alegraItemId: '0196b4d2-7a80-7b1a-9f3c-444444444444',
+      alegraLookupStatus: 'ready',
+      alegraLookupError: null,
+      draftUnitCost: 5200,
+      draftTaxId: '3',
+      taxSource: 'alegra',
+      alegraSnapshot: {
+        name: 'Acetaminofén 500mg Caja x 10',
+        description: 'Analgésico OTC',
+        price: [{ idPriceList: '1', name: 'General', price: 8500 }],
+        unitCost: 5200,
+        taxes: [{ id: '3', name: 'IVA 19%', percentage: 19 }],
+        status: 'inactive',
+        warehouses: [],
+        availableQuantity: 12,
+      },
+      alegraSnapshotJson: null,
+      updatedAt: '2026-12-05T12:00:05.000Z',
+    }
+    backend.sessions.get('session-sse')!.lines[0] = structuredClone(resolvedLine)
+
+    backend.emitSseEvent('session-sse', {
+      type: 'line_updated',
+      sessionId: 'session-sse',
+      line: resolvedLine,
+      timestamp: '2026-12-05T12:00:05.000Z',
+    })
+    await flushPromises()
+
+    // Cache updated directly via SSE without triggering a full session refetch
+    expect(backend.getSpy.mock.calls.length).toBe(getCallsBeforeSse)
+    expect(wrapper.text()).toContain('Producto de Alegra')
+    expect(wrapper.text()).toContain('Inactivo en Alegra')
+    expect(wrapper.text()).toContain('Acetaminofén 500mg Caja x 10')
+    expect(wrapper.text()).toContain('8.500')
+    expect(wrapper.text()).toContain('5.200')
+
+    // Hot-swap to Modo Auto -> badges & snapshot info also render in compact table
+    await wrapper.find('[data-testid="mode-auto-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="auto-mode-compact-list"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Producto de Alegra')
+    expect(wrapper.text()).toContain('Inactivo en Alegra')
+    expect(wrapper.text()).toContain('Acetaminofén 500mg Caja x 10')
+
+    // 3. Scan another barcode and receive SSE error -> displays 'Error de conexión' and retry button
+    await wrapper.find('[data-testid="manual-barcode-input"]').setValue('7709999111111')
+    await wrapper.find('[data-testid="manual-scan-submit-btn"]').trigger('submit')
+    await flushPromises()
+    await flushPromises()
+
+    const failingLine = backend.sessions.get('session-sse')!.lines[0]!
+    const erroredLine: IntakeLine = {
+      ...failingLine,
+      alegraLookupStatus: 'error',
+      alegraLookupError: 'No se pudo conectar con Alegra',
+      updatedAt: '2026-12-05T12:00:10.000Z',
+    }
+    backend.sessions.get('session-sse')!.lines[0] = structuredClone(erroredLine)
+
+    backend.emitSseEvent('session-sse', {
+      type: 'line_updated',
+      sessionId: 'session-sse',
+      line: erroredLine,
+      timestamp: '2026-12-05T12:00:10.000Z',
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Error de conexión')
+    const retryBtn = wrapper.find(`[data-testid="retry-lookup-${failingLine.id}"]`)
+    expect(retryBtn.exists()).toBe(true)
+
+    await retryBtn.trigger('click')
+    await flushPromises()
+
+    expect(backend.retryLookupSpy).toHaveBeenCalledWith('session-sse', failingLine.id)
+    expect(wrapper.text()).toContain('Consultando Alegra...')
+
+    // 4. Reconnect triggers full session detail resync to catch missed transitions
+    backend.sessions.get('session-sse')!.lines[0] = {
+      ...failingLine,
+      origin: 'local_draft',
+      alegraLookupStatus: 'no_match',
+      alegraLookupError: null,
+      updatedAt: '2026-12-05T12:00:15.000Z',
+    }
+
+    const getCallsBeforeReconnect = backend.getSpy.mock.calls.length
+    backend.triggerSseReconnect('session-sse')
+    await flushPromises()
+
+    expect(backend.getSpy.mock.calls.length).toBeGreaterThan(getCallsBeforeReconnect)
+    expect(wrapper.text()).toContain('Borrador de Producto')
+
+    wrapper.unmount()
+    expect(backend.sseSubscriptions.size).toBe(0)
   })
 })

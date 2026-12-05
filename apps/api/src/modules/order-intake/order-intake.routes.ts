@@ -1,21 +1,38 @@
 import { Hono } from 'hono'
+import { streamSSE } from 'hono/streaming'
 import {
   CreateIntakeSessionSchema,
   IntakeSessionListResponseSchema,
   ScanBarcodeSchema,
   UpdateIntakeLineSchema,
   UpdateIntakeSessionSchema,
+  type OrderIntakeSseEvent,
 } from '@surto/shared'
+import {
+  createSessionEventBus,
+  type SessionEventBus,
+} from '../../core/events/session-event-bus.js'
 import { ApiError } from '../../core/http/error-handler.js'
 import { validate } from '../../core/http/validate.js'
+import type { IntakeWorker } from '../../core/queue/intake-worker.js'
 import type { DatabaseClient } from '../../db/client.js'
 import { createOrderIntakeRepository } from './order-intake.repository.js'
 
+const DEFAULT_SSE_HEARTBEAT_INTERVAL_MS = 25_000
+
 export interface OrderIntakeRoutesDeps {
   dbClient: DatabaseClient
+  worker?: IntakeWorker
+  eventBus?: SessionEventBus
+  sseHeartbeatIntervalMs?: number
 }
 
-export function createOrderIntakeRoutes({ dbClient }: OrderIntakeRoutesDeps) {
+export function createOrderIntakeRoutes({
+  dbClient,
+  worker,
+  eventBus = createSessionEventBus(),
+  sseHeartbeatIntervalMs = DEFAULT_SSE_HEARTBEAT_INTERVAL_MS,
+}: OrderIntakeRoutesDeps) {
   const repository = createOrderIntakeRepository(dbClient)
 
   return new Hono()
@@ -37,6 +54,77 @@ export function createOrderIntakeRoutes({ dbClient }: OrderIntakeRoutesDeps) {
       }
       return c.json(detail, 200)
     })
+    .get('/sessions/:id/events', (c) => {
+      const sessionId = c.req.param('id')
+      const summary = repository.getSessionSummary(sessionId)
+      if (!summary) {
+        throw new ApiError(404, 'NOT_FOUND', 'Sesión de Ingreso no encontrada')
+      }
+
+      c.header('X-Accel-Buffering', 'no')
+
+      return streamSSE(c, async (stream) => {
+        let closed = false
+        let resolveDone!: () => void
+        const donePromise = new Promise<void>((resolve) => {
+          resolveDone = resolve
+        })
+
+        const sendEvent = async (event: OrderIntakeSseEvent) => {
+          if (closed || stream.aborted || stream.closed) return
+          try {
+            await stream.writeSSE({
+              event: event.type,
+              data: JSON.stringify(event),
+            })
+          } catch {
+            cleanup()
+          }
+        }
+
+        const unsubscribe = eventBus.subscribe(sessionId, (event) => {
+          void sendEvent(event)
+        })
+
+        const heartbeatTimer = setInterval(() => {
+          void sendEvent({
+            type: 'heartbeat',
+            sessionId,
+            timestamp: new Date().toISOString(),
+          })
+        }, sseHeartbeatIntervalMs)
+        heartbeatTimer.unref?.()
+
+        const onSignalAbort = () => {
+          cleanup()
+        }
+
+        const cleanup = () => {
+          if (closed) return
+          closed = true
+          clearInterval(heartbeatTimer)
+          unsubscribe()
+          c.req.raw.signal?.removeEventListener('abort', onSignalAbort)
+          resolveDone()
+        }
+
+        stream.onAbort(cleanup)
+        c.req.raw.signal?.addEventListener('abort', onSignalAbort, { once: true })
+
+        if (c.req.raw.signal?.aborted) {
+          cleanup()
+          return
+        }
+
+        await sendEvent({
+          type: 'connected',
+          sessionId,
+          timestamp: new Date().toISOString(),
+        })
+
+        await donePromise
+      })
+    })
     .patch('/sessions/:id', validate('json', UpdateIntakeSessionSchema), (c) => {
       const sessionId = c.req.param('id')
       const body = c.req.valid('json')
@@ -44,13 +132,26 @@ export function createOrderIntakeRoutes({ dbClient }: OrderIntakeRoutesDeps) {
       if (!updated) {
         throw new ApiError(404, 'NOT_FOUND', 'Sesión de Ingreso no encontrada')
       }
+      if (body.status === 'open') {
+        worker?.notify()
+      }
       return c.json(updated, 200)
     })
     .post('/sessions/:id/scan', validate('json', ScanBarcodeSchema), (c) => {
       const sessionId = c.req.param('id')
       const { barcode } = c.req.valid('json')
       const result = repository.scanBarcode(sessionId, barcode)
+      if (result.isNew) {
+        worker?.notify()
+      }
       return c.json(result, 200)
+    })
+    .post('/sessions/:id/lines/:lineId/retry-lookup', (c) => {
+      const sessionId = c.req.param('id')
+      const lineId = c.req.param('lineId')
+      const updated = repository.retryLineLookup(sessionId, lineId)
+      worker?.notify()
+      return c.json(updated, 200)
     })
     .patch('/sessions/:id/lines/:lineId', validate('json', UpdateIntakeLineSchema), (c) => {
       const sessionId = c.req.param('id')

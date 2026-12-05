@@ -15,6 +15,7 @@ import {
   deleteIntakeLine,
   getIntakeSession,
   listIntakeSessions,
+  retryIntakeLineLookup,
   scanIntakeBarcode,
   updateIntakeLine,
   updateIntakeSession,
@@ -201,4 +202,34 @@ export function useDeleteIntakeLineMutation() {
       removeLineFromSessionCache(queryClient, variables.sessionId, variables.lineId)
     },
   })
+}
+
+export function useRetryLineLookupMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ sessionId, lineId }: { sessionId: string; lineId: string }) =>
+      retryIntakeLineLookup(sessionId, lineId),
+    onSuccess: (updatedLine, variables) => {
+      mergeLineIntoSessionCache(queryClient, variables.sessionId, updatedLine, false)
+    },
+  })
+}
+
+export function useOrderIntakeCacheSync() {
+  const queryClient = useQueryClient()
+
+  const applyLineUpdate = (sessionId: string, line: IntakeLine) => {
+    mergeLineIntoSessionCache(queryClient, sessionId, line, false)
+  }
+
+  const resyncSession = (sessionId: string) => {
+    void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.session(sessionId) })
+    void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.sessions() })
+  }
+
+  return {
+    applyLineUpdate,
+    resyncSession,
+  }
 }

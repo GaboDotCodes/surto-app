@@ -5,8 +5,26 @@ import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
 import BaseInput from '@/components/atoms/BaseInput.vue'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
+import IntakeLineLookupBadges from './IntakeLineLookupBadges.vue'
 
-const { selectedLine, isSessionReadonly, updateLineDraft } = useOrderIntakeContext()
+const {
+  selectedLine,
+  isSessionReadonly,
+  retryingLineId,
+  updateLineDraft,
+  retryLineLookup,
+} = useOrderIntakeContext()
+
+const copFormatter = new Intl.NumberFormat('es-CO', {
+  style: 'currency',
+  currency: 'COP',
+  maximumFractionDigits: 0,
+})
+
+function formatCop(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return 'Sin definir'
+  return copFormatter.format(value)
+}
 
 const draftName = ref('')
 const draftPresentation = ref('')
@@ -17,13 +35,33 @@ const savedNotice = ref(false)
 
 watch(
   selectedLine,
-  (line) => {
-    savedNotice.value = false
-    draftName.value = line?.draftName ?? ''
-    draftPresentation.value = line?.draftPresentation ?? ''
-    draftDescription.value = line?.draftDescription ?? ''
-    draftSalePrice.value = line?.draftSalePrice != null ? String(line.draftSalePrice) : ''
-    draftUnitCost.value = line?.draftUnitCost != null ? String(line.draftUnitCost) : ''
+  (line, prevLine) => {
+    if (!line || line.id !== prevLine?.id) {
+      savedNotice.value = false
+      draftName.value = line?.draftName ?? ''
+      draftPresentation.value = line?.draftPresentation ?? ''
+      draftDescription.value = line?.draftDescription ?? ''
+      draftSalePrice.value = line?.draftSalePrice != null ? String(line.draftSalePrice) : ''
+      draftUnitCost.value = line?.draftUnitCost != null ? String(line.draftUnitCost) : ''
+      return
+    }
+
+    // Same line updated (e.g. live SSE lookup completion): only sync fields whose server value changed
+    if (line.draftName !== prevLine.draftName) {
+      draftName.value = line.draftName ?? ''
+    }
+    if (line.draftPresentation !== prevLine.draftPresentation) {
+      draftPresentation.value = line.draftPresentation ?? ''
+    }
+    if (line.draftDescription !== prevLine.draftDescription) {
+      draftDescription.value = line.draftDescription ?? ''
+    }
+    if (line.draftSalePrice !== prevLine.draftSalePrice) {
+      draftSalePrice.value = line.draftSalePrice != null ? String(line.draftSalePrice) : ''
+    }
+    if (line.draftUnitCost !== prevLine.draftUnitCost) {
+      draftUnitCost.value = line.draftUnitCost != null ? String(line.draftUnitCost) : ''
+    }
   },
   { immediate: true },
 )
@@ -64,15 +102,80 @@ async function onSaveDraft() {
           <p class="text-xs font-medium text-slate-500">Código de barras</p>
           <p class="font-mono text-sm font-semibold text-slate-900">{{ selectedLine.barcode }}</p>
         </div>
-        <div class="flex items-center gap-2">
-          <BaseBadge :tone="selectedLine.origin === 'alegra_existing' ? 'success' : 'info'">
+        <div class="flex flex-wrap items-center gap-2">
+          <IntakeLineLookupBadges
+            :line="selectedLine"
+            :readonly="isSessionReadonly"
+            :retrying="retryingLineId === selectedLine.id"
+            @retry="retryLineLookup(selectedLine)"
+          />
+          <BaseBadge tone="neutral">{{ selectedLine.scannedQuantity }} uds.</BaseBadge>
+        </div>
+      </div>
+
+      <div
+        v-if="selectedLine.alegraLookupStatus === 'error' && selectedLine.alegraLookupError"
+        data-testid="detail-lookup-error-banner"
+        class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900"
+      >
+        <p class="font-semibold">Error consultando Alegra</p>
+        <p class="mt-0.5">{{ selectedLine.alegraLookupError }}</p>
+      </div>
+
+      <div
+        v-if="selectedLine.alegraSnapshot"
+        data-testid="alegra-snapshot-summary"
+        class="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-xs text-slate-700"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="font-semibold text-emerald-950">Ficha vigente en Alegra</p>
+          <BaseBadge
+            :tone="selectedLine.alegraSnapshot.status === 'inactive' ? 'danger' : 'success'"
+          >
             {{
-              selectedLine.origin === 'alegra_existing'
-                ? 'Producto de Alegra'
-                : 'Borrador de Producto'
+              selectedLine.alegraSnapshot.status === 'inactive'
+                ? 'Inactivo en Alegra'
+                : 'Activo en Alegra'
             }}
           </BaseBadge>
-          <BaseBadge tone="neutral">{{ selectedLine.scannedQuantity }} uds.</BaseBadge>
+        </div>
+        <p class="text-sm font-semibold text-slate-900">
+          {{ selectedLine.alegraSnapshot.name }}
+        </p>
+        <p v-if="selectedLine.alegraSnapshot.description" class="text-slate-600">
+          {{ selectedLine.alegraSnapshot.description }}
+        </p>
+        <div class="grid gap-2 pt-1 sm:grid-cols-2">
+          <div>
+            <span class="block text-[11px] font-medium uppercase tracking-wide text-slate-500">
+              Precio vigente
+            </span>
+            <span class="font-semibold text-slate-900">
+              {{ formatCop(selectedLine.alegraSnapshot.price[0]?.price) }}
+            </span>
+          </div>
+          <div>
+            <span class="block text-[11px] font-medium uppercase tracking-wide text-slate-500">
+              Costo unitario (unitCost)
+            </span>
+            <span class="font-semibold text-slate-900">
+              {{ formatCop(selectedLine.alegraSnapshot.unitCost) }}
+            </span>
+          </div>
+        </div>
+        <div
+          v-if="selectedLine.alegraSnapshot.taxes.length > 0"
+          class="flex flex-wrap items-center gap-1 pt-0.5"
+        >
+          <span class="text-[11px] font-medium text-slate-500">Impuesto:</span>
+          <BaseBadge
+            v-for="tax in selectedLine.alegraSnapshot.taxes"
+            :key="tax.id"
+            tone="neutral"
+          >
+            {{ tax.name || `Impuesto #${tax.id}` }}
+            <template v-if="tax.percentage != null"> ({{ tax.percentage }}%)</template>
+          </BaseBadge>
         </div>
       </div>
 

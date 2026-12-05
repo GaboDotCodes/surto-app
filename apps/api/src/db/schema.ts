@@ -74,3 +74,31 @@ export const intakeLines = sqliteTable(
     index('intake_lines_session_updated_idx').on(table.sessionId, table.updatedAt),
   ],
 )
+
+export const backgroundJobs = sqliteTable(
+  'background_jobs',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => intakeSessions.id, { onDelete: 'cascade' }),
+    lineId: text('line_id')
+      .notNull()
+      .references(() => intakeLines.id, { onDelete: 'cascade' }),
+    barcode: text('barcode').notNull(),
+    jobType: text('job_type').notNull(),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('background_jobs_session_barcode_type_unique').on(
+      table.sessionId,
+      table.barcode,
+      table.jobType,
+    ),
+    index('background_jobs_status_created_idx').on(table.status, table.createdAt),
+  ],
+)

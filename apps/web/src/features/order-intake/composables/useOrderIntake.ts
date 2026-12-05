@@ -4,6 +4,7 @@ import type {
   IntakeMode,
   IntakeSessionDetail,
   IntakeSessionSummary,
+  SseConnectionStatus,
   UpdateIntakeLineInput,
 } from '@surto/shared'
 import { useBarcodeScannerListener } from '@/composables/useBarcodeScannerListener'
@@ -13,10 +14,12 @@ import {
   useDeleteIntakeLineMutation,
   useIntakeSessionDetailQuery,
   useIntakeSessionsQuery,
+  useRetryLineLookupMutation,
   useScanBarcodeMutation,
   useUpdateIntakeLineMutation,
   useUpdateIntakeSessionMutation,
 } from '@/queries/useOrderIntakeQueries'
+import { useSessionSse } from './useSessionSse'
 
 export interface ScanFeedback {
   type: 'new' | 'repeat' | 'error'
@@ -38,6 +41,8 @@ export interface OrderIntakeContext {
   lastScanFeedback: Ref<ScanFeedback | null>
   errorMessage: Ref<string | null>
   isAudioMuted: Ref<boolean>
+  sseConnectionStatus: Ref<SseConnectionStatus>
+  retryingLineId: Ref<string | null>
   isCreatingSession: ComputedRef<boolean>
   isUpdatingSession: ComputedRef<boolean>
   toggleAudioMute: () => void
@@ -52,6 +57,7 @@ export interface OrderIntakeContext {
   decrementLineQuantity: (line: IntakeLine) => Promise<void>
   updateLineQuantity: (line: IntakeLine, nextQuantity: number) => Promise<void>
   updateLineDraft: (lineId: string, patch: UpdateIntakeLineInput) => Promise<void>
+  retryLineLookup: (line: IntakeLine) => Promise<void>
   deleteLine: (line: IntakeLine) => Promise<void>
   dismissError: () => void
 }
@@ -87,14 +93,17 @@ export function useOrderIntake(): OrderIntakeContext {
   const updateSessionMutation = useUpdateIntakeSessionMutation()
   const scanMutation = useScanBarcodeMutation()
   const updateLineMutation = useUpdateIntakeLineMutation()
+  const retryLineLookupMutation = useRetryLineLookupMutation()
   const deleteLineMutation = useDeleteIntakeLineMutation()
 
+  const { connectionStatus: sseConnectionStatus } = useSessionSse(activeSessionId)
   const audio = useScannerAudio()
 
   const selectedLineId = ref<string | null>(null)
   const pendingScanCount = ref(0)
   const lastScanFeedback = ref<ScanFeedback | null>(null)
   const errorMessage = ref<string | null>(null)
+  const retryingLineId = ref<string | null>(null)
 
   const sessions = computed<IntakeSessionSummary[]>(() => sessionsQuery.data.value?.sessions ?? [])
   const isLoadingSessions = computed(() => sessionsQuery.isPending.value)
@@ -383,6 +392,36 @@ export function useOrderIntake(): OrderIntakeContext {
     }
   }
 
+  const retryLineLookup = async (line: IntakeLine) => {
+    const session = activeSession.value
+    if (!session) return
+
+    if (session.status === 'completed') {
+      errorMessage.value = 'La Sesión de Ingreso está finalizada en modo solo lectura'
+      audio.playError()
+      return
+    }
+
+    errorMessage.value = null
+    retryingLineId.value = line.id
+    try {
+      await retryLineLookupMutation.mutateAsync({
+        sessionId: session.id,
+        lineId: line.id,
+      })
+    } catch (err) {
+      errorMessage.value = extractApiErrorMessage(
+        err,
+        'No se pudo reintentar la consulta en Alegra',
+      )
+      audio.playError()
+    } finally {
+      if (retryingLineId.value === line.id) {
+        retryingLineId.value = null
+      }
+    }
+  }
+
   const deleteLine = async (line: IntakeLine) => {
     const session = activeSession.value
     if (!session) return
@@ -432,6 +471,8 @@ export function useOrderIntake(): OrderIntakeContext {
     lastScanFeedback,
     errorMessage,
     isAudioMuted: audio.isMuted,
+    sseConnectionStatus,
+    retryingLineId,
     isCreatingSession: computed(() => createSessionMutation.isPending.value),
     isUpdatingSession: computed(() => updateSessionMutation.isPending.value),
     toggleAudioMute: audio.toggleMute,
@@ -446,6 +487,7 @@ export function useOrderIntake(): OrderIntakeContext {
     decrementLineQuantity,
     updateLineQuantity,
     updateLineDraft,
+    retryLineLookup,
     deleteLine,
     dismissError,
   }

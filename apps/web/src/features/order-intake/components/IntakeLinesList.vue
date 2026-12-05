@@ -4,17 +4,42 @@ import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
+import IntakeLineLookupBadges from './IntakeLineLookupBadges.vue'
 
 const {
   activeSession,
   isSessionReadonly,
   selectedLineId,
+  retryingLineId,
   selectLine,
   incrementLineQuantity,
   decrementLineQuantity,
   updateLineQuantity,
+  retryLineLookup,
   deleteLine,
 } = useOrderIntakeContext()
+
+const copFormatter = new Intl.NumberFormat('es-CO', {
+  style: 'currency',
+  currency: 'COP',
+  maximumFractionDigits: 0,
+})
+
+function formatCop(value: number | null | undefined): string | null {
+  if (value == null || !Number.isFinite(value)) return null
+  return copFormatter.format(value)
+}
+
+function getLineDisplayName(line: IntakeLine): string {
+  if (line.draftName) return line.draftName
+  if (line.alegraSnapshot?.name) return line.alegraSnapshot.name
+  if (line.alegraLookupStatus === 'pending') return 'Consultando en Alegra…'
+  return 'Borrador de Producto sin nombre'
+}
+
+function getPrimaryAlegraPrice(line: IntakeLine): number | null {
+  return line.alegraSnapshot?.price[0]?.price ?? null
+}
 
 function minAllowedQuantity(line: IntakeLine): number {
   return Math.max(1, line.syncedQuantity)
@@ -85,13 +110,35 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
               {{ line.barcode }}
             </td>
             <td class="py-2 pr-3 text-slate-700">
-              {{ line.draftName || 'Borrador de Producto sin nombre' }}
+              <div class="font-medium text-slate-900">
+                {{ getLineDisplayName(line) }}
+              </div>
+              <div
+                v-if="line.alegraSnapshot"
+                class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500"
+              >
+                <span v-if="formatCop(getPrimaryAlegraPrice(line))">
+                  Precio: {{ formatCop(getPrimaryAlegraPrice(line)) }}
+                </span>
+                <span v-if="formatCop(line.alegraSnapshot.unitCost)">
+                  Costo: {{ formatCop(line.alegraSnapshot.unitCost) }}
+                </span>
+              </div>
+              <p
+                v-else-if="line.alegraLookupStatus === 'error' && line.alegraLookupError"
+                class="mt-0.5 text-xs text-rose-700"
+              >
+                {{ line.alegraLookupError }}
+              </p>
             </td>
             <td class="py-2 pr-3">
-              <div class="flex flex-wrap items-center gap-1">
-                <BaseBadge :tone="line.origin === 'alegra_existing' ? 'success' : 'info'">
-                  {{ line.origin === 'alegra_existing' ? 'Producto de Alegra' : 'Borrador de Producto' }}
-                </BaseBadge>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <IntakeLineLookupBadges
+                  :line="line"
+                  :readonly="isSessionReadonly"
+                  :retrying="retryingLineId === line.id"
+                  @retry="retryLineLookup(line)"
+                />
                 <BaseBadge v-if="line.syncedQuantity > 0" tone="warning">
                   {{ line.syncedQuantity }} sinc.
                 </BaseBadge>
@@ -161,18 +208,38 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-mono text-xs font-semibold text-slate-900">{{ line.barcode }}</span>
-            <BaseBadge :tone="line.origin === 'alegra_existing' ? 'success' : 'info'">
-              {{ line.origin === 'alegra_existing' ? 'Producto de Alegra' : 'Borrador de Producto' }}
-            </BaseBadge>
+            <IntakeLineLookupBadges
+              :line="line"
+              :readonly="isSessionReadonly"
+              :retrying="retryingLineId === line.id"
+              @retry="retryLineLookup(line)"
+            />
             <BaseBadge v-if="line.syncedQuantity > 0" tone="warning">
               {{ line.syncedQuantity }} sincronizadas
             </BaseBadge>
           </div>
           <p class="mt-1 truncate text-sm font-medium text-slate-800">
-            {{ line.draftName || 'Borrador de Producto sin nombre' }}
+            {{ getLineDisplayName(line) }}
           </p>
           <p v-if="line.draftPresentation" class="text-xs text-slate-500">
             {{ line.draftPresentation }}
+          </p>
+          <p
+            v-if="line.alegraSnapshot"
+            class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500"
+          >
+            <span v-if="formatCop(getPrimaryAlegraPrice(line))">
+              Precio Alegra: {{ formatCop(getPrimaryAlegraPrice(line)) }}
+            </span>
+            <span v-if="formatCop(line.alegraSnapshot.unitCost)">
+              Costo unit.: {{ formatCop(line.alegraSnapshot.unitCost) }}
+            </span>
+          </p>
+          <p
+            v-else-if="line.alegraLookupStatus === 'error' && line.alegraLookupError"
+            class="mt-0.5 text-xs text-rose-700"
+          >
+            {{ line.alegraLookupError }}
           </p>
         </div>
 

@@ -19,6 +19,7 @@ export interface FakeAlegraAdapterSeed {
   taxes?: AlegraTax[]
   items?: AlegraItem[]
   failWith?: Error | null
+  onFindItemByReference?: (reference: string) => Promise<void> | void
 }
 
 export class FakeAlegraAdapter implements AlegraPort {
@@ -28,7 +29,9 @@ export class FakeAlegraAdapter implements AlegraPort {
   taxes: AlegraTax[]
   items: Map<string, AlegraItem>
   adjustments: AlegraInventoryAdjustmentInput[] = []
+  lookupCalls: string[] = []
   failWith: Error | null
+  onFindItemByReference?: (reference: string) => Promise<void> | void
   private nextId = 100
 
   constructor(seed: FakeAlegraAdapterSeed = {}) {
@@ -56,6 +59,7 @@ export class FakeAlegraAdapter implements AlegraPort {
     ]
     this.items = new Map((seed.items ?? []).map((item) => [item.id, item]))
     this.failWith = seed.failWith ?? null
+    this.onFindItemByReference = seed.onFindItemByReference
   }
 
   private assertHealthy(): void {
@@ -85,8 +89,12 @@ export class FakeAlegraAdapter implements AlegraPort {
   }
 
   async findItemByReference(reference: string): Promise<AlegraItem | null> {
-    this.assertHealthy()
     const normalized = reference.trim()
+    this.lookupCalls.push(normalized)
+    if (this.onFindItemByReference) {
+      await this.onFindItemByReference(normalized)
+    }
+    this.assertHealthy()
     for (const item of this.items.values()) {
       if (item.reference?.trim() === normalized) {
         return structuredClone(item)
