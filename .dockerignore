@@ -1,0 +1,12 @@
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+data/
+.env
+.env.local
+.env.*.local
+.git/
+.worktrees/
+coverage/
+.DS_Store
