@@ -12,6 +12,7 @@ import { createIntakeWorker, type IntakeWorker } from './core/queue/intake-worke
 import type { DatabaseClient } from './db/client.js'
 import { createHealthRoutes } from './modules/health/health.routes.js'
 import { createOrderIntakeRoutes } from './modules/order-intake/order-intake.routes.js'
+import { createSyncBatchService } from './modules/order-intake/sync-batch.service.js'
 import { createSettingsRepository } from './modules/settings/settings.repository.js'
 import { createSettingsRoutes } from './modules/settings/settings.routes.js'
 import { createSettingsService } from './modules/settings/settings.service.js'
@@ -67,6 +68,12 @@ export function createAppRuntime({
     alegraPort: resolvedAlegraPort,
     env,
   })
+  const syncBatchService = createSyncBatchService({
+    dbClient,
+    alegraPort: resolvedAlegraPort,
+    settingsService,
+    eventBus: resolvedEventBus,
+  })
 
   app.use('*', createRequestLogger(env.NODE_ENV !== 'test'))
   app.onError(errorHandler)
@@ -81,6 +88,7 @@ export function createAppRuntime({
         dbClient,
         worker: resolvedWorker,
         eventBus: resolvedEventBus,
+        syncBatchService,
         sseHeartbeatIntervalMs,
       }),
     )

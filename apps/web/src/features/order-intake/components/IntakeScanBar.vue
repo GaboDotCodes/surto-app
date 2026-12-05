@@ -14,9 +14,11 @@ const {
   isAudioMuted,
   sseConnectionStatus,
   isUpdatingSession,
+  pendingReviewCount,
   toggleAudioMute,
   setMode,
   submitScan,
+  openFinalReview,
   dismissError,
 } = useOrderIntakeContext()
 
@@ -77,6 +79,15 @@ function onManualSubmit() {
             @click="toggleAudioMute"
           >
             {{ isAudioMuted ? 'Audio silenciado' : 'Audio activo' }}
+          </BaseButton>
+
+          <BaseButton
+            data-testid="open-final-review-btn"
+            variant="primary"
+            size="sm"
+            @click="openFinalReview"
+          >
+            Revisión Final ({{ pendingReviewCount }})
           </BaseButton>
         </div>
 

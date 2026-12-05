@@ -26,10 +26,11 @@ export function useAlegraCatalogsQuery(enabled: MaybeRefOrGetter<boolean>) {
   })
 }
 
-export function useOperationalSettingsQuery() {
+export function useOperationalSettingsQuery(enabled: MaybeRefOrGetter<boolean> = true) {
   return useQuery({
     queryKey: settingsKeys.defaults(),
     queryFn: getOperationalSettings,
+    enabled: () => toValue(enabled),
     staleTime: 30_000,
   })
 }

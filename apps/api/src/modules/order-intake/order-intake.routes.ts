@@ -2,7 +2,9 @@ import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import {
   CreateIntakeSessionSchema,
+  ExecuteSyncBatchInputSchema,
   IntakeSessionListResponseSchema,
+  RetrySyncBatchInputSchema,
   ScanBarcodeSchema,
   UpdateIntakeLineSchema,
   UpdateIntakeSessionSchema,
@@ -17,6 +19,7 @@ import { validate } from '../../core/http/validate.js'
 import type { IntakeWorker } from '../../core/queue/intake-worker.js'
 import type { DatabaseClient } from '../../db/client.js'
 import { createOrderIntakeRepository } from './order-intake.repository.js'
+import type { SyncBatchService } from './sync-batch.service.js'
 
 const DEFAULT_SSE_HEARTBEAT_INTERVAL_MS = 25_000
 
@@ -24,6 +27,7 @@ export interface OrderIntakeRoutesDeps {
   dbClient: DatabaseClient
   worker?: IntakeWorker
   eventBus?: SessionEventBus
+  syncBatchService?: SyncBatchService
   sseHeartbeatIntervalMs?: number
 }
 
@@ -31,6 +35,7 @@ export function createOrderIntakeRoutes({
   dbClient,
   worker,
   eventBus = createSessionEventBus(),
+  syncBatchService,
   sseHeartbeatIntervalMs = DEFAULT_SSE_HEARTBEAT_INTERVAL_MS,
 }: OrderIntakeRoutesDeps) {
   const repository = createOrderIntakeRepository(dbClient)
@@ -166,4 +171,35 @@ export function createOrderIntakeRoutes({
       const result = repository.deleteLine(sessionId, lineId)
       return c.json(result, 200)
     })
+    .post('/sessions/:id/sync', validate('json', ExecuteSyncBatchInputSchema), async (c) => {
+      if (!syncBatchService) {
+        throw new ApiError(
+          503,
+          'SERVICE_UNAVAILABLE',
+          'El servicio de Lote de Sincronización no está disponible',
+        )
+      }
+      const sessionId = c.req.param('id')
+      const body = c.req.valid('json')
+      const batch = await syncBatchService.executeSyncBatch(sessionId, body)
+      return c.json(batch, 200)
+    })
+    .post(
+      '/sessions/:id/sync/:batchId/retry',
+      validate('json', RetrySyncBatchInputSchema),
+      async (c) => {
+        if (!syncBatchService) {
+          throw new ApiError(
+            503,
+            'SERVICE_UNAVAILABLE',
+            'El servicio de Lote de Sincronización no está disponible',
+          )
+        }
+        const sessionId = c.req.param('id')
+        const batchId = c.req.param('batchId')
+        const body = c.req.valid('json')
+        const batch = await syncBatchService.retrySyncBatch(sessionId, batchId, body)
+        return c.json(batch, 200)
+      },
+    )
 }

@@ -86,6 +86,7 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
         createdAt: now,
         updatedAt: now,
         lines: [],
+        syncBatches: [],
       }
       sessions.set(detail.id, structuredClone(detail))
       return structuredClone(detail)
@@ -346,6 +347,7 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       createdAt: '2026-12-05T12:00:00.000Z',
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [],
+      syncBatches: [],
     }
     const backend = createFakeOrderIntakeBackend([initialSession])
     const wrapper = mountOrderIntakeView()
@@ -406,6 +408,7 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       createdAt: '2026-12-05T12:00:00.000Z',
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [existingLine],
+      syncBatches: [],
     }
 
     const backend = createFakeOrderIntakeBackend([initialSession])
@@ -465,6 +468,7 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       createdAt: '2026-12-05T12:00:00.000Z',
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [unsyncedLine, syncedLine],
+      syncBatches: [],
     }
 
     const backend = createFakeOrderIntakeBackend([initialSession])
@@ -522,6 +526,7 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
           draftName: 'Vitamina C',
         }),
       ],
+      syncBatches: [],
     }
     const sessionB: IntakeSessionDetail = {
       id: 'session-b',
@@ -534,6 +539,7 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       createdAt: '2026-12-05T11:00:00.000Z',
       updatedAt: '2026-12-05T11:00:00.000Z',
       lines: [],
+      syncBatches: [],
     }
 
     const backend = createFakeOrderIntakeBackend([sessionA, sessionB])
@@ -587,6 +593,7 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       createdAt: '2026-12-05T12:00:00.000Z',
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [],
+      syncBatches: [],
     }
 
     const backend = createFakeOrderIntakeBackend([initialSession])

@@ -7,16 +7,20 @@ import {
   ORDER_INTAKE_SSE_EVENT_TYPES,
   OrderIntakeSseEventSchema,
   ScanBarcodeResponseSchema,
+  SyncBatchSchema,
   type CreateIntakeSessionInput,
   type DeleteIntakeLineResponse,
+  type ExecuteSyncBatchInput,
   type IntakeLine,
   type IntakeSessionDetail,
   type IntakeSessionListResponse,
   type IntakeSessionSummary,
   type OrderIntakeSseEvent,
+  type RetrySyncBatchInput,
   type ScanBarcodeInput,
   type ScanBarcodeResponse,
   type SseConnectionStatus,
+  type SyncBatch,
   type UpdateIntakeLineInput,
   type UpdateIntakeSessionInput,
 } from '@surto/shared'
@@ -94,6 +98,26 @@ export async function retryIntakeLineLookup(
     `${BASE_PATH}/sessions/${sessionId}/lines/${lineId}/retry-lookup`,
   )
   return IntakeLineSchema.parse(response.data)
+}
+
+export async function executeSyncBatch(
+  sessionId: string,
+  input: ExecuteSyncBatchInput = {},
+): Promise<SyncBatch> {
+  const response = await httpClient.post<unknown>(`${BASE_PATH}/sessions/${sessionId}/sync`, input)
+  return SyncBatchSchema.parse(response.data)
+}
+
+export async function retrySyncBatch(
+  sessionId: string,
+  batchId: string,
+  input: RetrySyncBatchInput = {},
+): Promise<SyncBatch> {
+  const response = await httpClient.post<unknown>(
+    `${BASE_PATH}/sessions/${sessionId}/sync/${batchId}/retry`,
+    input,
+  )
+  return SyncBatchSchema.parse(response.data)
 }
 
 export function subscribeToSessionEvents(

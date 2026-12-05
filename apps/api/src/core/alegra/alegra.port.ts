@@ -52,12 +52,37 @@ export class AlegraAuthError extends AlegraError {
 
 export class AlegraUpstreamError extends AlegraError {
   readonly statusCode: number
+  readonly isTimeout: boolean
 
-  constructor(statusCode: number, message: string) {
+  constructor(statusCode: number, message: string, isTimeout = false) {
     super(message)
     this.name = 'AlegraUpstreamError'
     this.statusCode = statusCode
+    this.isTimeout = isTimeout
   }
+}
+
+export class AlegraTimeoutError extends AlegraUpstreamError {
+  constructor(
+    message = 'Tiempo de espera agotado al comunicarse con Alegra; el estado de la operación es incierto',
+    statusCode = 504,
+  ) {
+    super(statusCode, message, true)
+    this.name = 'AlegraTimeoutError'
+  }
+}
+
+export function isAlegraTimeoutError(error: unknown): error is AlegraTimeoutError {
+  if (error instanceof AlegraTimeoutError) {
+    return true
+  }
+  if (error instanceof AlegraUpstreamError && error.isTimeout) {
+    return true
+  }
+  if (typeof error === 'object' && error !== null && 'isTimeout' in error) {
+    return Boolean((error as { isTimeout?: unknown }).isTimeout)
+  }
+  return false
 }
 
 export class UnconfiguredAlegraAdapter implements AlegraPort {

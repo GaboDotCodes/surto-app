@@ -102,3 +102,41 @@ export const backgroundJobs = sqliteTable(
     index('background_jobs_status_created_idx').on(table.status, table.createdAt),
   ],
 )
+
+export const syncBatches = sqliteTable(
+  'sync_batches',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => intakeSessions.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('pending'),
+    alegraAdjustmentId: text('alegra_adjustment_id'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('sync_batches_session_created_idx').on(table.sessionId, table.createdAt)],
+)
+
+export const syncBatchItems = sqliteTable(
+  'sync_batch_items',
+  {
+    id: text('id').primaryKey(),
+    batchId: text('batch_id')
+      .notNull()
+      .references(() => syncBatches.id, { onDelete: 'cascade' }),
+    lineId: text('line_id')
+      .notNull()
+      .references(() => intakeLines.id, { onDelete: 'cascade' }),
+    barcode: text('barcode').notNull(),
+    action: text('action').notNull(),
+    status: text('status').notNull().default('pending'),
+    alegraItemId: text('alegra_item_id'),
+    quantityDelta: integer('quantity_delta').notNull().default(0),
+    unitCost: real('unit_cost'),
+    errorMessage: text('error_message'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('sync_batch_items_batch_created_idx').on(table.batchId, table.createdAt)],
+)

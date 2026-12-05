@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   AlegraItemSnapshotSchema,
+  ApiErrorCodeSchema,
   CreateIntakeSessionSchema,
   DeleteIntakeLineResponseSchema,
+  ExecuteSyncBatchInputSchema,
   IntakeLineOriginSchema,
   IntakeLineSchema,
   IntakeModeSchema,
@@ -13,9 +15,15 @@ import {
   LookupStatusSchema,
   ORDER_INTAKE_SSE_EVENT_TYPES,
   OrderIntakeSseEventSchema,
+  RetrySyncBatchInputSchema,
   ScanBarcodeResponseSchema,
   ScanBarcodeSchema,
   SseConnectionStatusSchema,
+  SyncBatchItemActionSchema,
+  SyncBatchItemSchema,
+  SyncBatchItemStatusSchema,
+  SyncBatchSchema,
+  SyncBatchStatusSchema,
   SyncStatusSchema,
   TaxSourceSchema,
   UpdateIntakeLineSchema,
@@ -302,5 +310,101 @@ describe('@surto/shared order-intake contracts', () => {
         timestamp: '2026-12-05T12:00:05.000Z',
       }),
     ).toThrow()
+  })
+
+  it('validates Lote de Sincronización schemas, inputs, and IntakeSessionDetail.syncBatches', () => {
+    expect(SyncBatchStatusSchema.options).toEqual([
+      'pending',
+      'in_progress',
+      'completed',
+      'partial_error',
+      'ambiguous_timeout',
+    ])
+    expect(SyncBatchItemActionSchema.options).toEqual([
+      'create_item',
+      'update_item',
+      'adjust_inventory',
+    ])
+    expect(SyncBatchItemStatusSchema.options).toEqual([
+      'pending',
+      'completed',
+      'failed',
+      'ambiguous_timeout',
+    ])
+    expect(ApiErrorCodeSchema.options).toContain('AMBIGUOUS_ADJUSTMENT_CONFIRMATION_REQUIRED')
+    expect(ApiErrorCodeSchema.options).toContain('INACTIVE_ITEM_REACTIVATION_REQUIRED')
+
+    const item = SyncBatchItemSchema.parse({
+      id: 'batch-item-1',
+      batchId: 'batch-1',
+      lineId: 'line-1',
+      barcode: '7702057011234',
+      action: 'create_item',
+      status: 'completed',
+      alegraItemId: 101,
+      quantityDelta: 5,
+      unitCost: 4200,
+      errorMessage: null,
+      createdAt: '2026-12-05T12:05:00.000Z',
+      updatedAt: '2026-12-05T12:05:02.000Z',
+    })
+    expect(item.alegraItemId).toBe('101')
+
+    const batch = SyncBatchSchema.parse({
+      id: 'batch-1',
+      sessionId: 'session-1',
+      status: 'completed',
+      alegraAdjustmentId: '0196b4d2-7a80-7b1a-9f3c-888888888888',
+      summary: {
+        createdCount: 1,
+        updatedCount: 0,
+        adjustedCount: 0,
+        failedCount: 0,
+        ambiguousCount: 0,
+        totalItems: 1,
+      },
+      items: [item],
+      createdAt: '2026-12-05T12:05:00.000Z',
+      updatedAt: '2026-12-05T12:05:05.000Z',
+    })
+    expect(batch.alegraAdjustmentId).toBe('0196b4d2-7a80-7b1a-9f3c-888888888888')
+
+    expect(
+      ExecuteSyncBatchInputSchema.parse({
+        lineIds: ['line-1'],
+        confirmReactivateLineIds: ['line-2'],
+        confirmAmbiguousAdjustmentRetry: true,
+      }),
+    ).toEqual({
+      lineIds: ['line-1'],
+      confirmReactivateLineIds: ['line-2'],
+      confirmAmbiguousAdjustmentRetry: true,
+    })
+
+    expect(
+      RetrySyncBatchInputSchema.parse({
+        confirmAmbiguousAdjustmentRetry: true,
+        confirmReactivateLineIds: ['line-2'],
+      }),
+    ).toEqual({
+      confirmAmbiguousAdjustmentRetry: true,
+      confirmReactivateLineIds: ['line-2'],
+    })
+
+    const detail = IntakeSessionDetailSchema.parse({
+      id: 'session-1',
+      label: 'Pedido Revisión Final',
+      status: 'open',
+      mode: 'auto',
+      enrichExistingEnabled: false,
+      lineCount: 0,
+      totalUnits: 0,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:05:05.000Z',
+      lines: [],
+      syncBatches: [batch],
+    })
+    expect(detail.syncBatches).toHaveLength(1)
+    expect(detail.syncBatches[0]?.id).toBe('batch-1')
   })
 })

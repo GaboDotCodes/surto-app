@@ -20,6 +20,7 @@ import {
 import { ApiError } from '../../core/http/error-handler.js'
 import type { DatabaseClient } from '../../db/client.js'
 import { backgroundJobs, intakeLines, intakeSessions } from '../../db/schema.js'
+import { listSyncBatchesForSession } from './sync-batch.service.js'
 
 export interface OrderIntakeRepository {
   listSessions: () => IntakeSessionSummary[]
@@ -187,6 +188,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
     return IntakeSessionDetailSchema.parse({
       ...summary,
       lines: lineRows.map(mapIntakeLineRow),
+      syncBatches: listSyncBatchesForSession(dbClient, sessionId),
     })
   }
 
@@ -218,6 +220,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
       createdAt: now,
       updatedAt: now,
       lines: [],
+      syncBatches: [],
     })
   }
 

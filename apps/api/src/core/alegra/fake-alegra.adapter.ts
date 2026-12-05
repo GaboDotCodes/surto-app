@@ -20,6 +20,9 @@ export interface FakeAlegraAdapterSeed {
   items?: AlegraItem[]
   failWith?: Error | null
   onFindItemByReference?: (reference: string) => Promise<void> | void
+  onCreateItem?: (input: AlegraCreateItemInput) => Promise<void> | void
+  onUpdateItem?: (id: AlegraId, input: AlegraUpdateItemInput) => Promise<void> | void
+  onCreateInventoryAdjustment?: (input: AlegraInventoryAdjustmentInput) => Promise<void> | void
 }
 
 export class FakeAlegraAdapter implements AlegraPort {
@@ -28,10 +31,15 @@ export class FakeAlegraAdapter implements AlegraPort {
   priceLists: AlegraPriceList[]
   taxes: AlegraTax[]
   items: Map<string, AlegraItem>
+  createdInputs: AlegraCreateItemInput[] = []
+  updatedInputs: Array<{ id: AlegraId; input: AlegraUpdateItemInput }> = []
   adjustments: AlegraInventoryAdjustmentInput[] = []
   lookupCalls: string[] = []
   failWith: Error | null
   onFindItemByReference?: (reference: string) => Promise<void> | void
+  onCreateItem?: (input: AlegraCreateItemInput) => Promise<void> | void
+  onUpdateItem?: (id: AlegraId, input: AlegraUpdateItemInput) => Promise<void> | void
+  onCreateInventoryAdjustment?: (input: AlegraInventoryAdjustmentInput) => Promise<void> | void
   private nextId = 100
 
   constructor(seed: FakeAlegraAdapterSeed = {}) {
@@ -60,6 +68,9 @@ export class FakeAlegraAdapter implements AlegraPort {
     this.items = new Map((seed.items ?? []).map((item) => [item.id, item]))
     this.failWith = seed.failWith ?? null
     this.onFindItemByReference = seed.onFindItemByReference
+    this.onCreateItem = seed.onCreateItem
+    this.onUpdateItem = seed.onUpdateItem
+    this.onCreateInventoryAdjustment = seed.onCreateInventoryAdjustment
   }
 
   private assertHealthy(): void {
@@ -105,6 +116,10 @@ export class FakeAlegraAdapter implements AlegraPort {
 
   async createItem(input: AlegraCreateItemInput): Promise<AlegraItem> {
     this.assertHealthy()
+    if (this.onCreateItem) {
+      await this.onCreateItem(input)
+    }
+    this.createdInputs.push(structuredClone(input))
     const id = String(this.nextId++)
     const initialQty = input.inventory.warehouse.reduce(
       (sum, entry) => sum + entry.initialQuantity,
@@ -144,6 +159,10 @@ export class FakeAlegraAdapter implements AlegraPort {
 
   async updateItem(id: AlegraId, input: AlegraUpdateItemInput): Promise<AlegraItem> {
     this.assertHealthy()
+    if (this.onUpdateItem) {
+      await this.onUpdateItem(id, input)
+    }
+    this.updatedInputs.push({ id, input: structuredClone(input) })
     const existing = this.items.get(id)
     if (!existing) {
       throw new AlegraUpstreamError(404, `Ítem de Alegra ${id} no encontrado`)
@@ -176,6 +195,9 @@ export class FakeAlegraAdapter implements AlegraPort {
     input: AlegraInventoryAdjustmentInput,
   ): Promise<AlegraInventoryAdjustment> {
     this.assertHealthy()
+    if (this.onCreateInventoryAdjustment) {
+      await this.onCreateInventoryAdjustment(input)
+    }
     this.adjustments.push(structuredClone(input))
 
     for (const line of input.items) {

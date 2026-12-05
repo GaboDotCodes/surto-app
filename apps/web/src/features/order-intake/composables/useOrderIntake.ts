@@ -19,6 +19,7 @@ import {
   useUpdateIntakeLineMutation,
   useUpdateIntakeSessionMutation,
 } from '@/queries/useOrderIntakeQueries'
+import { useFinalReview, type FinalReviewSlice } from './useFinalReview'
 import { useSessionSse } from './useSessionSse'
 
 export interface ScanFeedback {
@@ -28,7 +29,7 @@ export interface ScanFeedback {
   timestamp: number
 }
 
-export interface OrderIntakeContext {
+export interface OrderIntakeContext extends FinalReviewSlice {
   sessions: ComputedRef<IntakeSessionSummary[]>
   isLoadingSessions: ComputedRef<boolean>
   activeSessionId: Ref<string | null>
@@ -96,7 +97,8 @@ export function useOrderIntake(): OrderIntakeContext {
   const retryLineLookupMutation = useRetryLineLookupMutation()
   const deleteLineMutation = useDeleteIntakeLineMutation()
 
-  const { connectionStatus: sseConnectionStatus } = useSessionSse(activeSessionId)
+  const { connectionStatus: sseConnectionStatus, latestSyncProgress } =
+    useSessionSse(activeSessionId)
   const audio = useScannerAudio()
 
   const selectedLineId = ref<string | null>(null)
@@ -234,8 +236,23 @@ export function useOrderIntake(): OrderIntakeContext {
     void drainScanQueue()
   }
 
+  const finalReview = useFinalReview({
+    activeSession,
+    isSessionReadonly,
+    errorMessage,
+    latestSyncProgress,
+    updateLineDraft: (lineId, patch) => updateLineDraft(lineId, patch),
+    playErrorAudio: () => audio.playError(),
+    extractApiErrorMessage,
+  })
+
   useBarcodeScannerListener({
-    enabled: computed(() => Boolean(activeSession.value) && !isSessionReadonly.value),
+    enabled: computed(
+      () =>
+        Boolean(activeSession.value) &&
+        !isSessionReadonly.value &&
+        finalReview.activeView.value === 'scanning',
+    ),
     onScan: submitScan,
   })
 
@@ -490,5 +507,6 @@ export function useOrderIntake(): OrderIntakeContext {
     retryLineLookup,
     deleteLine,
     dismissError,
+    ...finalReview,
   }
 }
