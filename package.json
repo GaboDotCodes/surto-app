@@ -1,0 +1,12 @@
+{
+  "name": "surto-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.10.0",
+  "scripts": {
+    "dev": "pnpm --filter @surto/shared build && pnpm --parallel --filter @surto/api --filter @surto/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm --filter @surto/shared build && pnpm -r typecheck",
+    "test": "pnpm --filter @surto/shared build && pnpm -r test"
+  }
+}
