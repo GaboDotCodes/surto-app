@@ -281,7 +281,7 @@ export function createOrderIntakeRoutes({
         )
       }
 
-      const invoice = invoiceService.uploadSupplierInvoice(sessionId, {
+      const invoice = await invoiceService.uploadSupplierInvoice(sessionId, {
         fileName: fileEntry.name || 'factura.xml',
         mimeType: fileEntry.type || null,
         buffer: new Uint8Array(arrayBuffer),

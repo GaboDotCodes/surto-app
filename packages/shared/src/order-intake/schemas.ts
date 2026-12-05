@@ -6,6 +6,7 @@ import {
   AlegraStatusSchema,
 } from '../alegra/catalogs.js'
 import { AlegraIdSchema } from '../alegra/id.js'
+import { AiTaxSuggestionSchema } from './ai.js'
 import { DetectedPackHintSchema, WebSuggestionSchema } from './enrichment.js'
 import {
   IntakeLineInvoiceMatchSchema,
@@ -77,6 +78,7 @@ export const IntakeLineSchema = z.object({
   draftUnitCost: z.number().min(0).nullable(),
   draftTaxId: AlegraIdSchema.nullable(),
   taxSource: TaxSourceSchema.nullable(),
+  aiTaxSuggestion: AiTaxSuggestionSchema.nullable().default(null),
   alegraSnapshotJson: z.string().nullable(),
   alegraSnapshot: AlegraItemSnapshotSchema.nullable().default(null),
   webSuggestionJson: z.string().nullable(),
@@ -175,6 +177,7 @@ export const UpdateIntakeLineSchema = z.object({
   draftUnitCost: z.number().min(0, 'El costo unitario no puede ser negativo').nullable().optional(),
   draftTaxId: AlegraIdSchema.nullable().optional(),
   taxSource: TaxSourceSchema.nullable().optional(),
+  confirmAiTaxSuggestion: z.boolean().optional(),
   approvedChanges: z.boolean().optional(),
   dismissPackHint: z.boolean().optional(),
 })

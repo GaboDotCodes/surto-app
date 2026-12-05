@@ -5,6 +5,7 @@ import {
   AlegraWarehouseSchema,
 } from '../alegra/catalogs.js'
 import { AlegraIdSchema } from '../alegra/id.js'
+import { AiModelRoutingSchema } from '../order-intake/ai.js'
 
 export const DEFAULT_METADATA_SIMILARITY_THRESHOLD = 0.45
 
@@ -32,6 +33,7 @@ export const AlegraStatusResponseSchema = z.object({
   searchConfigured: z.boolean(),
   llmProvider: LlmProviderSchema,
   llmConfigured: z.boolean(),
+  llmModels: AiModelRoutingSchema.nullable().optional(),
 })
 export type AlegraStatusResponse = z.infer<typeof AlegraStatusResponseSchema>
 

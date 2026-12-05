@@ -1,16 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import {
+  AiTaxSuggestionSchema,
   AlegraItemSnapshotSchema,
   DEFAULT_METADATA_SIMILARITY_THRESHOLD,
+  WebSuggestionSchema,
   type AlegraItem,
   type AlegraItemSnapshot,
+  type DianTaxPercent,
   type IntakeLine,
+  type OperationalSettings,
+  type WebSuggestion,
 } from '@surto/shared'
 import type { DatabaseClient } from '../../db/client.js'
 import { backgroundJobs, intakeLines, intakeSessions, packagingRules } from '../../db/schema.js'
 import { mapIntakeLineRow } from '../../modules/order-intake/order-intake.repository.js'
 import { loadPackagingRuleById } from '../../modules/order-intake/packaging-rules.service.js'
+import { NoneAiAdapter, type AiAssistantPort } from '../ai/ai-assistant.port.js'
 import type { AlegraPort } from '../alegra/alegra.port.js'
 import type { SessionEventBus } from '../events/session-event-bus.js'
 import { NoneProductLookupAdapter, type ProductLookupPort } from '../lookup/product-lookup.port.js'
@@ -22,6 +28,8 @@ export interface IntakeWorkerDeps {
   dbClient: DatabaseClient
   alegraPort: AlegraPort
   productLookupPort?: ProductLookupPort
+  aiAssistantPort?: AiAssistantPort
+  getOperationalSettings?: () => OperationalSettings
   getMetadataSimilarityThreshold?: () => number
   eventBus: SessionEventBus
   maxConcurrency?: number
@@ -72,10 +80,22 @@ function parseSnapshotName(rawJson: string | null): string | null {
   }
 }
 
+function mapDianPercentToAlegraTaxId(
+  taxPercent: DianTaxPercent,
+  settings: OperationalSettings | null,
+): string | null {
+  if (!settings) return null
+  if (taxPercent === 0) return settings.taxZeroId
+  if (taxPercent === 5) return settings.taxFiveId
+  return settings.taxNineteenId
+}
+
 export function createIntakeWorker({
   dbClient,
   alegraPort,
   productLookupPort = new NoneProductLookupAdapter(),
+  aiAssistantPort = new NoneAiAdapter(),
+  getOperationalSettings,
   getMetadataSimilarityThreshold = () => DEFAULT_METADATA_SIMILARITY_THRESHOLD,
   eventBus,
   maxConcurrency = 3,
@@ -464,11 +484,43 @@ export function createIntakeWorker({
     }
 
     try {
-      const suggestion = await productLookupPort.lookupByBarcode(preCheck.barcode)
+      const rawSuggestion = await productLookupPort.lookupByBarcode(preCheck.barcode)
+      if (!isDbOpen()) return
+
+      // Step 1: Optional AI Web Normalization & Pack Hint refinement (degrades cleanly on any error/timeout)
+      let suggestion: WebSuggestion | null = rawSuggestion
+      if (rawSuggestion && aiAssistantPort.isConfigured) {
+        try {
+          const normalized = await aiAssistantPort.normalizeWebSuggestion({
+            barcode: rawSuggestion.barcode,
+            title: rawSuggestion.title,
+            presentation: rawSuggestion.presentation,
+            description: rawSuggestion.description,
+            detectedPackHint: rawSuggestion.detectedPackHint,
+          })
+          suggestion = WebSuggestionSchema.parse({
+            ...rawSuggestion,
+            title: normalized.title,
+            presentation: normalized.presentation ?? rawSuggestion.presentation,
+            description: normalized.description ?? rawSuggestion.description,
+            detectedPackHint: normalized.detectedPackHint ?? rawSuggestion.detectedPackHint,
+          })
+        } catch {
+          // Graceful degradation: preserve deterministic WebSuggestion without failing the line
+          suggestion = rawSuggestion
+        }
+      }
+
       if (!isDbOpen()) return
 
       const now = new Date().toISOString()
       let updatedLine: IntakeLine | null = null
+      let aiTaxCandidate: {
+        barcode: string
+        title: string
+        presentation: string | null
+        description: string | null
+      } | null = null
 
       db.transaction((tx) => {
         const current = tx
@@ -558,6 +610,24 @@ export function createIntakeWorker({
           }
         }
 
+        if (
+          updatedLine &&
+          aiAssistantPort.isConfigured &&
+          updatedLine.origin === 'local_draft' &&
+          updatedLine.taxSource !== 'invoice' &&
+          updatedLine.taxSource !== 'manual'
+        ) {
+          const candidateTitle = updatedLine.draftName ?? suggestion?.title ?? null
+          if (candidateTitle) {
+            aiTaxCandidate = {
+              barcode: updatedLine.barcode,
+              title: candidateTitle,
+              presentation: updatedLine.draftPresentation ?? suggestion?.presentation ?? null,
+              description: updatedLine.draftDescription ?? suggestion?.description ?? null,
+            }
+          }
+        }
+
         tx.update(backgroundJobs)
           .set({
             status: 'completed',
@@ -580,6 +650,78 @@ export function createIntakeWorker({
           line: updatedLine,
           timestamp: now,
         })
+      }
+
+      // Step 2: Optional AI DIAN IVA classification for local_draft without invoice/manual tax
+      if (aiTaxCandidate && aiAssistantPort.isConfigured && isDbOpen()) {
+        try {
+          const taxSuggestion = await aiAssistantPort.suggestDianTaxRate(aiTaxCandidate)
+          if (!isDbOpen()) return
+
+          const operationalSettings = getOperationalSettings ? getOperationalSettings() : null
+          const mappedAlegraTaxId = mapDianPercentToAlegraTaxId(
+            taxSuggestion.taxPercent,
+            operationalSettings,
+          )
+          const taxNow = new Date().toISOString()
+          let taxUpdatedLine: IntakeLine | null = null
+
+          db.transaction((tx) => {
+            const current = tx
+              .select()
+              .from(intakeLines)
+              .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+              .get()
+
+            // Guard: never override invoice or manual tax selections or non-draft lines
+            if (
+              !current ||
+              current.barcode !== job.barcode ||
+              current.origin !== 'local_draft' ||
+              current.taxSource === 'invoice' ||
+              current.taxSource === 'manual'
+            ) {
+              return
+            }
+
+            const persistedSuggestion = AiTaxSuggestionSchema.parse({
+              taxPercent: taxSuggestion.taxPercent,
+              alegraTaxId: mappedAlegraTaxId,
+              rationale: taxSuggestion.rationale,
+              confidence: taxSuggestion.confidence,
+              modelUsed: taxSuggestion.modelUsed,
+              confirmed: false,
+            })
+
+            const updatedRow = tx
+              .update(intakeLines)
+              .set({
+                draftTaxId: mappedAlegraTaxId ?? current.draftTaxId,
+                taxSource: 'ai_suggested',
+                aiTaxSuggestionJson: JSON.stringify(persistedSuggestion),
+                updatedAt: taxNow,
+              })
+              .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+              .returning()
+              .get()
+
+            taxUpdatedLine = mapIntakeLineRow(
+              updatedRow,
+              loadPackagingRuleById(tx, updatedRow.packagingRuleId),
+            )
+          })
+
+          if (taxUpdatedLine) {
+            eventBus.publish(job.sessionId, {
+              type: 'line_updated',
+              sessionId: job.sessionId,
+              line: taxUpdatedLine,
+              timestamp: taxNow,
+            })
+          }
+        } catch {
+          // Graceful degradation: leave manual tax selection intact without failing the line
+        }
       }
     } catch (error) {
       if (!isDbOpen()) return

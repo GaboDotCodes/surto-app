@@ -14,6 +14,7 @@ import { useOrderIntakeContext } from '../context/orderIntakeContext'
 const {
   activeSession,
   isSessionReadonly,
+  aiConfigured,
   supplierInvoice,
   invoiceMatchSuggestions,
   isUploadingInvoice,
@@ -23,6 +24,18 @@ const {
   confirmInvoiceLineMatch,
   dismissInvoiceUploadError,
 } = useOrderIntakeContext()
+
+const acceptedFileTypes = computed(() =>
+  aiConfigured.value
+    ? '.xml,.zip,.pdf,.png,.jpg,.jpeg,.webp,application/xml,text/xml,application/zip,application/pdf,image/png,image/jpeg,image/webp'
+    : '.xml,.zip,application/xml,text/xml,application/zip',
+)
+
+const panelTitle = computed(() =>
+  aiConfigured.value
+    ? 'Adjuntar Factura de Proveedor (XML/ZIP DIAN o PDF/Imagen con IA)'
+    : 'Factura de Proveedor (XML UBL 2.1 DIAN / ZIP)',
+)
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const rememberMappingByLine = reactive<Record<string, boolean>>({})
@@ -157,7 +170,7 @@ async function onConfirmCandidate(intakeLineId: string, candidate: InvoiceMatchC
 <template>
   <BaseCard
     data-testid="supplier-invoice-panel"
-    title="Factura de Proveedor (XML UBL 2.1 DIAN / ZIP)"
+    :title="panelTitle"
     subtitle="Adjunta la Factura de Proveedor como fuente prioritaria de costo unitario e impuesto IVA por producto y concilia cantidades facturadas frente a las escaneadas."
   >
     <template #header>
@@ -166,7 +179,7 @@ async function onConfirmCandidate(intakeLineId: string, candidate: InvoiceMatchC
           ref="fileInputRef"
           data-testid="supplier-invoice-file-input"
           type="file"
-          accept=".xml,.zip,application/xml,text/xml,application/zip"
+          :accept="acceptedFileTypes"
           class="hidden"
           :disabled="isSessionReadonly || isUploadingInvoice"
           @change="handleFileChange"
@@ -182,13 +195,26 @@ async function onConfirmCandidate(intakeLineId: string, candidate: InvoiceMatchC
           {{
             supplierInvoice
               ? 'Reemplazar Factura de Proveedor'
-              : 'Subir Factura de Proveedor (.xml / .zip)'
+              : aiConfigured
+                ? 'Subir Factura (XML/ZIP o PDF/Imagen)'
+                : 'Subir Factura de Proveedor (.xml / .zip)'
           }}
         </BaseButton>
       </div>
     </template>
 
     <div class="space-y-4">
+      <div
+        v-if="!aiConfigured"
+        data-testid="invoice-ai-required-notice"
+        class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700"
+      >
+        La carga de <strong>Facturas de Proveedor</strong> en <strong>PDF o imagen</strong>
+        requiere configurar un proveedor de IA (<code>LLM_PROVIDER</code> en el backend). Las
+        facturas electrónicas <strong>XML/ZIP DIAN</strong> siguen funcionando de forma 100%
+        determinista sin IA.
+      </div>
+
       <div
         v-if="invoiceUploadError"
         data-testid="supplier-invoice-error-banner"
@@ -209,9 +235,16 @@ async function onConfirmCandidate(intakeLineId: string, candidate: InvoiceMatchC
         class="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-xs text-slate-600"
       >
         Aún no hay una <strong>Factura de Proveedor</strong> adjunta a esta
-        <strong>Sesión de Ingreso</strong>. Sube el XML UBL 2.1 DIAN o el ZIP del correo del
-        proveedor para autocompletar costos, prorratear <strong>Empaques Contenedores</strong> y
-        asignar el IVA real (0%, 5%, 19%).
+        <strong>Sesión de Ingreso</strong>.
+        <template v-if="aiConfigured">
+          Sube el archivo <strong>XML UBL 2.1 / ZIP DIAN</strong> o un documento
+          <strong>PDF / imagen</strong> con asistencia IA para autocompletar costos, prorratear
+          <strong>Empaques Contenedores</strong> y asignar el IVA real (0%, 5%, 19%).
+        </template>
+        <template v-else>
+          Sube el XML UBL 2.1 DIAN o el ZIP del correo del proveedor para autocompletar costos,
+          prorratear <strong>Empaques Contenedores</strong> y asignar el IVA real (0%, 5%, 19%).
+        </template>
       </div>
 
       <template v-else>

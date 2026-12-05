@@ -9,10 +9,11 @@ import {
 } from '@/api/settingsApi'
 import { settingsKeys } from './settingsKeys'
 
-export function useAlegraStatusQuery() {
+export function useAlegraStatusQuery(enabled: MaybeRefOrGetter<boolean> = true) {
   return useQuery({
     queryKey: settingsKeys.alegraStatus(),
     queryFn: getAlegraStatus,
+    enabled: () => toValue(enabled),
     staleTime: 15_000,
   })
 }

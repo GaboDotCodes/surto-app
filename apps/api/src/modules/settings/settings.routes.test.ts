@@ -86,6 +86,11 @@ describe('Seam 1 — /api/settings (Hono + SQLite + AlegraPort fake)', () => {
       searchConfigured: true,
       llmProvider: 'gemini',
       llmConfigured: true,
+      llmModels: {
+        fast: 'gemini-2.5-flash-lite',
+        reasoning: 'gemini-2.5-flash',
+        vision: 'gemini-2.5-pro',
+      },
     })
   })
 

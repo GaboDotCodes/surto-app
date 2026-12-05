@@ -36,6 +36,7 @@ const {
   toggleConfirmReactivate,
   toggleConfirmAmbiguousRetry,
   selectLineTax,
+  confirmAiTaxSuggestion,
   updateLineDraft,
   retryLineLookup,
   triggerLineEnrich,
@@ -557,6 +558,33 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
                 class="rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div
+            v-if="line.taxSource === 'ai_suggested' && !line.aiTaxSuggestion?.confirmed"
+            :data-testid="`ai-tax-suggestion-banner-${line.id}`"
+            class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50/80 px-3 py-2 text-xs text-amber-950"
+          >
+            <div class="space-y-0.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <BaseBadge tone="warning">Sugerido por IA — confirmar</BaseBadge>
+                <strong v-if="line.aiTaxSuggestion">
+                  IVA {{ line.aiTaxSuggestion.taxPercent }}%
+                </strong>
+              </div>
+              <p v-if="line.aiTaxSuggestion?.rationale" class="text-amber-900">
+                {{ line.aiTaxSuggestion.rationale }}
+              </p>
+            </div>
+            <BaseButton
+              :data-testid="`confirm-ai-tax-btn-${line.id}`"
+              variant="primary"
+              size="sm"
+              :disabled="isSessionReadonly"
+              @click="confirmAiTaxSuggestion(line.id)"
+            >
+              Confirmar IVA
+            </BaseButton>
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-3 pt-1">

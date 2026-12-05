@@ -1,0 +1,1 @@
+ALTER TABLE `intake_lines` ADD `ai_tax_suggestion_json` text;

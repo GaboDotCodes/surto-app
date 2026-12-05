@@ -9,6 +9,7 @@ import {
   type UpdateOperationalSettingsInput,
 } from '@surto/shared'
 import type { ApiEnv } from '../../config/env.js'
+import type { AiAssistantPort } from '../../core/ai/ai-assistant.port.js'
 import {
   AlegraAuthError,
   AlegraNotConfiguredError,
@@ -21,6 +22,7 @@ import type { SettingsRepository } from './settings.repository.js'
 export interface SettingsServiceDeps {
   repository: SettingsRepository
   alegraPort: AlegraPort
+  aiAssistantPort?: AiAssistantPort
   env: ApiEnv
 }
 
@@ -39,14 +41,28 @@ function normalizeOptionalEnvId(value: string): string | null {
 export function createSettingsService({
   repository,
   alegraPort,
+  aiAssistantPort,
   env,
 }: SettingsServiceDeps): SettingsService {
-  const getProviderFlags = () => ({
-    searchProvider: env.SEARCH_PROVIDER,
-    searchConfigured: env.SEARCH_PROVIDER !== 'none' && env.SEARCH_API_KEY.trim().length > 0,
-    llmProvider: env.LLM_PROVIDER,
-    llmConfigured: env.LLM_PROVIDER !== 'none' && env.LLM_API_KEY.trim().length > 0,
-  })
+  const getProviderFlags = () => {
+    const llmConfigured = aiAssistantPort
+      ? aiAssistantPort.isConfigured
+      : env.LLM_PROVIDER !== 'none' && env.LLM_API_KEY.trim().length > 0
+    const llmProvider =
+      aiAssistantPort && aiAssistantPort.provider !== 'none'
+        ? aiAssistantPort.provider
+        : env.LLM_PROVIDER
+    const llmModels =
+      aiAssistantPort && aiAssistantPort.isConfigured ? aiAssistantPort.models : null
+
+    return {
+      searchProvider: env.SEARCH_PROVIDER,
+      searchConfigured: env.SEARCH_PROVIDER !== 'none' && env.SEARCH_API_KEY.trim().length > 0,
+      llmProvider,
+      llmConfigured,
+      llmModels,
+    }
+  }
 
   return {
     async getAlegraStatus() {

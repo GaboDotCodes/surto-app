@@ -1,5 +1,12 @@
 import { Hono } from 'hono'
 import type { ApiEnv } from './config/env.js'
+import {
+  NoneAiAdapter,
+  resolveDefaultAiModels,
+  type AiAssistantPort,
+} from './core/ai/ai-assistant.port.js'
+import { GeminiAiAdapter } from './core/ai/gemini-ai.adapter.js'
+import { OpenAiAdapter } from './core/ai/openai-ai.adapter.js'
 import { AlegraHttpAdapter } from './core/alegra/alegra-http.adapter.js'
 import { UnconfiguredAlegraAdapter, type AlegraPort } from './core/alegra/alegra.port.js'
 import {
@@ -31,6 +38,7 @@ export interface AppDependencies {
   env: ApiEnv
   alegraPort?: AlegraPort
   productLookupPort?: ProductLookupPort
+  aiAssistantPort?: AiAssistantPort
   eventBus?: SessionEventBus
   worker?: IntakeWorker
   autoStartWorker?: boolean
@@ -62,6 +70,31 @@ function createDefaultProductLookupPort(env: ApiEnv, now?: () => Date): ProductL
   return new NoneProductLookupAdapter()
 }
 
+function createDefaultAiAssistantPort(env: ApiEnv): AiAssistantPort {
+  const apiKey = env.LLM_API_KEY.trim()
+  if (!apiKey || env.LLM_PROVIDER === 'none') {
+    return new NoneAiAdapter()
+  }
+  const modelOverrides = {
+    fast: env.LLM_MODEL_FAST,
+    reasoning: env.LLM_MODEL_REASONING,
+    vision: env.LLM_MODEL_VISION,
+  }
+  if (env.LLM_PROVIDER === 'gemini') {
+    return new GeminiAiAdapter({
+      apiKey,
+      models: resolveDefaultAiModels('gemini', modelOverrides),
+    })
+  }
+  if (env.LLM_PROVIDER === 'openai') {
+    return new OpenAiAdapter({
+      apiKey,
+      models: resolveDefaultAiModels('openai', modelOverrides),
+    })
+  }
+  return new NoneAiAdapter()
+}
+
 function wrapWithLookupCache(
   dbClient: DatabaseClient,
   port: ProductLookupPort,
@@ -78,6 +111,7 @@ export function createAppRuntime({
   env,
   alegraPort,
   productLookupPort,
+  aiAssistantPort,
   eventBus,
   worker,
   autoStartWorker = true,
@@ -89,12 +123,14 @@ export function createAppRuntime({
   const resolvedAlegraPort = alegraPort ?? createDefaultAlegraPort(env)
   const rawProductLookupPort = productLookupPort ?? createDefaultProductLookupPort(env, now)
   const resolvedProductLookupPort = wrapWithLookupCache(dbClient, rawProductLookupPort, now)
+  const resolvedAiAssistantPort = aiAssistantPort ?? createDefaultAiAssistantPort(env)
   const resolvedEventBus = eventBus ?? createSessionEventBus()
 
   const settingsRepository = createSettingsRepository(dbClient)
   const settingsService = createSettingsService({
     repository: settingsRepository,
     alegraPort: resolvedAlegraPort,
+    aiAssistantPort: resolvedAiAssistantPort,
     env,
   })
 
@@ -104,6 +140,8 @@ export function createAppRuntime({
       dbClient,
       alegraPort: resolvedAlegraPort,
       productLookupPort: resolvedProductLookupPort,
+      aiAssistantPort: resolvedAiAssistantPort,
+      getOperationalSettings: () => settingsService.getOperationalSettings(),
       getMetadataSimilarityThreshold: () =>
         settingsService.getOperationalSettings().metadataSimilarityThreshold,
       eventBus: resolvedEventBus,
@@ -131,6 +169,7 @@ export function createAppRuntime({
     dbClient,
     settingsService,
     eventBus: resolvedEventBus,
+    aiAssistantPort: resolvedAiAssistantPort,
   })
 
   app.use('*', createRequestLogger(env.NODE_ENV !== 'test'))
@@ -159,6 +198,7 @@ export function createAppRuntime({
     eventBus: resolvedEventBus,
     alegraPort: resolvedAlegraPort,
     productLookupPort: resolvedProductLookupPort,
+    aiAssistantPort: resolvedAiAssistantPort,
   }
 }
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import {
+  AiExtractedInvoiceSchema,
   ConfirmInvoiceLineMatchResponseSchema,
   IntakeLineInvoiceMatchSchema,
   InvoiceMatchCandidateSchema,
@@ -18,11 +19,13 @@ import {
   type PackagingRule,
   type SupplierInvoice,
   type SupplierInvoiceLine,
+  type SupplierInvoiceSourceType,
   type SupplierSkuMapping,
 } from '@surto/shared'
+import { AiAssistantError, NoneAiAdapter, type AiAssistantPort } from '../../core/ai/ai-assistant.port.js'
 import type { SessionEventBus } from '../../core/events/session-event-bus.js'
 import { ApiError } from '../../core/http/error-handler.js'
-import { parseDianInvoiceFile } from '../../core/invoice/dian-ubl-parser.js'
+import { parseDianInvoiceFile, type ParsedDianInvoiceLine } from '../../core/invoice/dian-ubl-parser.js'
 import { calculateTitleSimilarity } from '../../core/lookup/title-similarity.js'
 import type { DatabaseClient } from '../../db/client.js'
 import {
@@ -47,13 +50,14 @@ export interface InvoiceServiceDeps {
   dbClient: DatabaseClient
   settingsService: SettingsService
   eventBus: SessionEventBus
+  aiAssistantPort?: AiAssistantPort
 }
 
 export interface InvoiceService {
   uploadSupplierInvoice: (
     sessionId: string,
     input: UploadSupplierInvoiceInput,
-  ) => SupplierInvoice
+  ) => Promise<SupplierInvoice>
   confirmInvoiceLineMatch: (
     sessionId: string,
     invoiceLineId: string,
@@ -73,6 +77,29 @@ function isPdfOrImageUpload(fileName: string, mimeType: string | null | undefine
   if (lowerName.endsWith('.pdf') || lowerMime === 'application/pdf') return true
   if (lowerMime.startsWith('image/')) return true
   return IMAGE_EXTENSIONS.some((ext) => lowerName.endsWith(ext))
+}
+
+function resolveDocumentSourceAndMime(
+  fileName: string,
+  mimeType: string | null | undefined,
+): { sourceType: Extract<SupplierInvoiceSourceType, 'pdf' | 'image'>; mimeType: string } {
+  const lowerName = fileName.toLowerCase()
+  const lowerMime = (mimeType ?? '').trim().toLowerCase()
+
+  if (lowerName.endsWith('.pdf') || lowerMime === 'application/pdf') {
+    return { sourceType: 'pdf', mimeType: 'application/pdf' }
+  }
+
+  if (lowerMime.startsWith('image/')) {
+    return { sourceType: 'image', mimeType: lowerMime }
+  }
+  if (lowerName.endsWith('.png')) {
+    return { sourceType: 'image', mimeType: 'image/png' }
+  }
+  if (lowerName.endsWith('.webp')) {
+    return { sourceType: 'image', mimeType: 'image/webp' }
+  }
+  return { sourceType: 'image', mimeType: 'image/jpeg' }
 }
 
 function isXmlOrZipUpload(
@@ -177,6 +204,7 @@ export function createInvoiceService({
   dbClient,
   settingsService,
   eventBus,
+  aiAssistantPort = new NoneAiAdapter(),
 }: InvoiceServiceDeps): InvoiceService {
   const { db } = dbClient
   type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0]
@@ -411,6 +439,7 @@ export function createInvoiceService({
           ? {
               draftTaxId: mappedTaxId,
               taxSource: 'invoice',
+              aiTaxSuggestionJson: null,
             }
           : {}),
         updatedAt: params.now,
@@ -680,32 +709,84 @@ export function createInvoiceService({
     return { updatedIntakeRows, matchedDelta }
   }
 
-  const uploadSupplierInvoice = (
+  const uploadSupplierInvoice = async (
     sessionId: string,
     input: UploadSupplierInvoiceInput,
-  ): SupplierInvoice => {
+  ): Promise<SupplierInvoice> => {
     const fileName = input.fileName.trim() || 'factura.xml'
 
     // Check session existence & open status before parsing/rejecting file type
     assertOpenSession(db, sessionId)
 
-    if (isPdfOrImageUpload(fileName, input.mimeType)) {
-      throw new ApiError(
-        422,
-        'AI_PROVIDER_REQUIRED',
-        'La extracción de Factura de Proveedor en PDF o imagen requiere un proveedor de IA configurado (LLM_PROVIDER). Sube el archivo XML UBL 2.1 o ZIP DIAN para parseo determinista.',
-      )
+    let parsed: {
+      sourceType: SupplierInvoiceSourceType
+      supplierId: string | null
+      supplierName: string | null
+      invoiceNumber: string | null
+      issueDate: string | null
+      lines: ParsedDianInvoiceLine[]
     }
 
-    if (!isXmlOrZipUpload(fileName, input.mimeType, input.buffer)) {
+    if (isPdfOrImageUpload(fileName, input.mimeType)) {
+      if (!aiAssistantPort.isConfigured) {
+        throw new ApiError(
+          422,
+          'AI_PROVIDER_REQUIRED',
+          'La carga de facturas en PDF o imagen requiere configurar un proveedor de IA (LLM_PROVIDER). Las facturas electrónicas XML/ZIP DIAN siguen disponibles sin IA.',
+        )
+      }
+
+      const { sourceType, mimeType } = resolveDocumentSourceAndMime(fileName, input.mimeType)
+      const base64Data = Buffer.from(input.buffer).toString('base64')
+
+      try {
+        const extractedRaw = await aiAssistantPort.extractInvoiceFromDocument({
+          fileName,
+          mimeType,
+          base64Data,
+        })
+        const extracted = AiExtractedInvoiceSchema.parse(extractedRaw)
+        parsed = {
+          sourceType,
+          supplierId: extracted.supplierId,
+          supplierName: extracted.supplierName,
+          invoiceNumber: extracted.invoiceNumber,
+          issueDate: extracted.issueDate,
+          lines: extracted.lines.map((line, index) => ({
+            lineNumber: line.lineNumber ?? String(index + 1),
+            supplierSku: line.supplierSku,
+            gtin: line.gtin,
+            description: line.description,
+            invoicedQuantity: line.invoicedQuantity,
+            unitCost: roundMoney(line.unitCost),
+            taxPercent: roundMoney(line.taxPercent),
+          })),
+        }
+      } catch (error) {
+        if (error instanceof ApiError) throw error
+        if (error instanceof AiAssistantError) {
+          throw new ApiError(
+            error.code === 'INVALID_RESPONSE' ? 422 : 502,
+            'UPSTREAM_ERROR',
+            error.message,
+          )
+        }
+        throw new ApiError(
+          502,
+          'UPSTREAM_ERROR',
+          'No fue posible extraer las Líneas de Factura desde el PDF o imagen con el proveedor de IA',
+        )
+      }
+    } else if (isXmlOrZipUpload(fileName, input.mimeType, input.buffer)) {
+      parsed = parseDianInvoiceFile(fileName, input.buffer)
+    } else {
       throw new ApiError(
         400,
         'VALIDATION_ERROR',
-        'Formato de archivo no soportado. Sube una Factura de Proveedor en formato XML UBL 2.1 o ZIP DIAN.',
+        'Formato de archivo no soportado. Sube una Factura de Proveedor en formato XML UBL 2.1, ZIP DIAN o PDF/imagen (con IA configurada).',
       )
     }
 
-    const parsed = parseDianInvoiceFile(fileName, input.buffer)
     const now = new Date().toISOString()
 
     let builtInvoice!: SupplierInvoice

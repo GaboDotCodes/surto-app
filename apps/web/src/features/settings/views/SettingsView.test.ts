@@ -227,4 +227,31 @@ describe('Seam 2 — SettingsView (Vue 3 4-Layer + TanStack Vue Query + provide/
       'Bodega Papelería',
     )
   })
+
+  it('displays active multi-model AI routing table (Rápido / Razonamiento / Visión) when AI is configured', async () => {
+    vi.spyOn(healthApi, 'getHealth').mockResolvedValue(HEALTHY_RESPONSE)
+    vi.spyOn(settingsApi, 'getAlegraStatus').mockResolvedValue({
+      ...CONNECTED_STATUS,
+      llmProvider: 'gemini',
+      llmConfigured: true,
+      llmModels: {
+        fast: 'gemini-2.5-flash-lite',
+        reasoning: 'gemini-2.5-flash',
+        vision: 'gemini-2.5-pro',
+      },
+    })
+    vi.spyOn(settingsApi, 'getAlegraCatalogs').mockResolvedValue(SAMPLE_CATALOGS)
+    vi.spyOn(settingsApi, 'getOperationalSettings').mockResolvedValue(INITIAL_DEFAULTS)
+
+    const { wrapper } = await mountSettingsRoute()
+
+    const routingTable = wrapper.find('[data-testid="llm-model-routing"]')
+    expect(routingTable.exists()).toBe(true)
+    expect(routingTable.text()).toContain('Rápido')
+    expect(routingTable.text()).toContain('gemini-2.5-flash-lite')
+    expect(routingTable.text()).toContain('Razonamiento')
+    expect(routingTable.text()).toContain('gemini-2.5-flash')
+    expect(routingTable.text()).toContain('Visión')
+    expect(routingTable.text()).toContain('gemini-2.5-pro')
+  })
 })

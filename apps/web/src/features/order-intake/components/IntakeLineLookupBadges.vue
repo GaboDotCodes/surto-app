@@ -64,6 +64,18 @@ const emit = defineEmits<{
       Divergencia de metadata
     </BaseBadge>
     <BaseBadge
+      v-if="line.taxSource === 'ai_suggested' && !line.aiTaxSuggestion?.confirmed"
+      :data-testid="`ai-tax-badge-${line.id}`"
+      tone="warning"
+    >
+      <template v-if="line.aiTaxSuggestion">
+        IVA {{ line.aiTaxSuggestion.taxPercent }}% · Sugerido por IA — confirmar
+      </template>
+      <template v-else>
+        Sugerido por IA — confirmar
+      </template>
+    </BaseBadge>
+    <BaseBadge
       v-if="line.packagingRule"
       :data-testid="`pack-rule-badge-${line.id}`"
       tone="info"

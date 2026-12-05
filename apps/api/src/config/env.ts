@@ -13,6 +13,9 @@ const EnvSchema = z.object({
   SEARCH_API_KEY: z.string().default(''),
   LLM_PROVIDER: z.enum(['none', 'gemini', 'openai']).default('none'),
   LLM_API_KEY: z.string().default(''),
+  LLM_MODEL_FAST: z.string().default(''),
+  LLM_MODEL_REASONING: z.string().default(''),
+  LLM_MODEL_VISION: z.string().default(''),
 })
 
 export type ApiEnv = z.infer<typeof EnvSchema>
