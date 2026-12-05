@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AlegraItemSnapshotSchema,
   CreateIntakeSessionSchema,
   DeleteIntakeLineResponseSchema,
   IntakeLineOriginSchema,
@@ -10,8 +11,11 @@ import {
   IntakeSessionStatusSchema,
   IntakeSessionSummarySchema,
   LookupStatusSchema,
+  ORDER_INTAKE_SSE_EVENT_TYPES,
+  OrderIntakeSseEventSchema,
   ScanBarcodeResponseSchema,
   ScanBarcodeSchema,
+  SseConnectionStatusSchema,
   SyncStatusSchema,
   TaxSourceSchema,
   UpdateIntakeLineSchema,
@@ -132,5 +136,171 @@ describe('@surto/shared order-intake contracts', () => {
 
     expect(() => UpdateIntakeLineSchema.parse({ scannedQuantity: 0 })).toThrow()
     expect(() => UpdateIntakeLineSchema.parse({ draftSalePrice: -100 })).toThrow()
+  })
+
+  it('validates AlegraItemSnapshotSchema and exposes typed alegraSnapshot on IntakeLineSchema', () => {
+    const snapshot = AlegraItemSnapshotSchema.parse({
+      name: 'Acetaminofén 500mg Caja x 10',
+      description: 'Analgésico OTC',
+      price: [{ idPriceList: 1, name: 'General', price: '8500' }],
+      unitCost: 5200,
+      taxes: [{ id: 3, name: 'IVA 19%', percentage: '19.00' }],
+      status: 'inactive',
+      warehouses: [{ id: '1', name: 'Principal', availableQuantity: '14' }],
+      availableQuantity: 14,
+    })
+
+    expect(snapshot.price[0]?.idPriceList).toBe('1')
+    expect(snapshot.price[0]?.price).toBe(8500)
+    expect(snapshot.taxes[0]?.id).toBe('3')
+    expect(snapshot.taxes[0]?.percentage).toBe(19)
+    expect(snapshot.status).toBe('inactive')
+    expect(snapshot.warehouses[0]?.availableQuantity).toBe(14)
+
+    const line = IntakeLineSchema.parse({
+      id: 'line-alegra',
+      sessionId: 'session-1',
+      barcode: '7702057011234',
+      origin: 'alegra_existing',
+      alegraItemId: '0196b4d2-7a80-7b1a-9f3c-444444444444',
+      alegraLookupStatus: 'ready',
+      alegraLookupError: null,
+      webEnrichStatus: 'idle',
+      scannedQuantity: 2,
+      syncedQuantity: 0,
+      draftName: null,
+      draftPresentation: null,
+      draftDescription: null,
+      draftSalePrice: null,
+      draftUnitCost: 5200,
+      draftTaxId: '3',
+      taxSource: 'alegra',
+      alegraSnapshotJson: JSON.stringify(snapshot),
+      alegraSnapshot: snapshot,
+      webSuggestionJson: null,
+      hasMetadataWarning: false,
+      approvedChanges: false,
+      detectedPackHintJson: null,
+      packagingRuleId: null,
+      packScanCount: 0,
+      syncStatus: 'pending',
+      syncError: null,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:01:00.000Z',
+    })
+
+    expect(line.alegraSnapshot?.name).toBe('Acetaminofén 500mg Caja x 10')
+    expect(line.alegraSnapshot?.unitCost).toBe(5200)
+    expect(line.alegraSnapshot?.status).toBe('inactive')
+  })
+
+  it('validates OrderIntakeSseEventSchema discriminated union for live session streaming', () => {
+    expect(ORDER_INTAKE_SSE_EVENT_TYPES).toEqual([
+      'connected',
+      'heartbeat',
+      'line_updated',
+      'lookup_error',
+      'sync_progress',
+      'invoice_matched',
+    ])
+    expect(SseConnectionStatusSchema.options).toEqual([
+      'disconnected',
+      'connecting',
+      'connected',
+      'reconnecting',
+    ])
+
+    const connected = OrderIntakeSseEventSchema.parse({
+      type: 'connected',
+      sessionId: 'session-1',
+      timestamp: '2026-12-05T12:00:00.000Z',
+    })
+    expect(connected.type).toBe('connected')
+
+    const heartbeat = OrderIntakeSseEventSchema.parse({
+      type: 'heartbeat',
+      sessionId: 'session-1',
+      timestamp: '2026-12-05T12:00:15.000Z',
+    })
+    expect(heartbeat.type).toBe('heartbeat')
+
+    const line = IntakeLineSchema.parse({
+      id: 'line-1',
+      sessionId: 'session-1',
+      barcode: '7702057011234',
+      origin: 'local_draft',
+      alegraItemId: null,
+      alegraLookupStatus: 'no_match',
+      alegraLookupError: null,
+      webEnrichStatus: 'idle',
+      scannedQuantity: 1,
+      syncedQuantity: 0,
+      draftName: null,
+      draftPresentation: null,
+      draftDescription: null,
+      draftSalePrice: null,
+      draftUnitCost: null,
+      draftTaxId: null,
+      taxSource: null,
+      alegraSnapshotJson: null,
+      webSuggestionJson: null,
+      hasMetadataWarning: false,
+      approvedChanges: false,
+      detectedPackHintJson: null,
+      packagingRuleId: null,
+      packScanCount: 0,
+      syncStatus: 'pending',
+      syncError: null,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:01.000Z',
+    })
+
+    const lineUpdated = OrderIntakeSseEventSchema.parse({
+      type: 'line_updated',
+      sessionId: 'session-1',
+      line,
+      timestamp: '2026-12-05T12:00:01.000Z',
+    })
+    expect(lineUpdated.type).toBe('line_updated')
+
+    const lookupError = OrderIntakeSseEventSchema.parse({
+      type: 'lookup_error',
+      sessionId: 'session-1',
+      lineId: 'line-1',
+      barcode: '7702057011234',
+      source: 'alegra',
+      message: 'Sin conexión con Alegra',
+      timestamp: '2026-12-05T12:00:02.000Z',
+    })
+    expect(lookupError.type).toBe('lookup_error')
+
+    const syncProgress = OrderIntakeSseEventSchema.parse({
+      type: 'sync_progress',
+      sessionId: 'session-1',
+      batchId: 'batch-1',
+      status: 'in_progress',
+      completedCount: 3,
+      totalCount: 10,
+      message: 'Creando Borradores de Producto...',
+      timestamp: '2026-12-05T12:00:03.000Z',
+    })
+    expect(syncProgress.type).toBe('sync_progress')
+
+    const invoiceMatched = OrderIntakeSseEventSchema.parse({
+      type: 'invoice_matched',
+      sessionId: 'session-1',
+      invoiceId: 'inv-1',
+      matchedCount: 5,
+      timestamp: '2026-12-05T12:00:04.000Z',
+    })
+    expect(invoiceMatched.type).toBe('invoice_matched')
+
+    expect(() =>
+      OrderIntakeSseEventSchema.parse({
+        type: 'unknown_event',
+        sessionId: 'session-1',
+        timestamp: '2026-12-05T12:00:05.000Z',
+      }),
+    ).toThrow()
   })
 })

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import {
+  AlegraItemSnapshotSchema,
   DeleteIntakeLineResponseSchema,
   IntakeLineSchema,
   IntakeSessionDetailSchema,
   IntakeSessionSummarySchema,
   ScanBarcodeResponseSchema,
+  type AlegraItemSnapshot,
   type CreateIntakeSessionInput,
   type DeleteIntakeLineResponse,
   type IntakeLine,
@@ -17,7 +19,7 @@ import {
 } from '@surto/shared'
 import { ApiError } from '../../core/http/error-handler.js'
 import type { DatabaseClient } from '../../db/client.js'
-import { intakeLines, intakeSessions } from '../../db/schema.js'
+import { backgroundJobs, intakeLines, intakeSessions } from '../../db/schema.js'
 
 export interface OrderIntakeRepository {
   listSessions: () => IntakeSessionSummary[]
@@ -26,6 +28,7 @@ export interface OrderIntakeRepository {
   getSessionSummary: (sessionId: string) => IntakeSessionSummary | null
   updateSession: (sessionId: string, input: UpdateIntakeSessionInput) => IntakeSessionSummary | null
   scanBarcode: (sessionId: string, barcode: string) => ScanBarcodeResponse
+  retryLineLookup: (sessionId: string, lineId: string) => IntakeLine
   updateLine: (sessionId: string, lineId: string, input: UpdateIntakeLineInput) => IntakeLine
   deleteLine: (sessionId: string, lineId: string) => DeleteIntakeLineResponse
 }
@@ -36,7 +39,18 @@ function normalizeOptionalLabel(value: string | null | undefined): string | null
   return trimmed.length > 0 ? trimmed : null
 }
 
-function mapLineRow(row: typeof intakeLines.$inferSelect): IntakeLine {
+function parseAlegraSnapshot(rawJson: string | null): AlegraItemSnapshot | null {
+  if (!rawJson) return null
+  try {
+    const parsed = JSON.parse(rawJson) as unknown
+    const result = AlegraItemSnapshotSchema.safeParse(parsed)
+    return result.success ? result.data : null
+  } catch {
+    return null
+  }
+}
+
+export function mapIntakeLineRow(row: typeof intakeLines.$inferSelect): IntakeLine {
   return IntakeLineSchema.parse({
     id: row.id,
     sessionId: row.sessionId,
@@ -56,6 +70,7 @@ function mapLineRow(row: typeof intakeLines.$inferSelect): IntakeLine {
     draftTaxId: row.draftTaxId,
     taxSource: row.taxSource,
     alegraSnapshotJson: row.alegraSnapshotJson,
+    alegraSnapshot: parseAlegraSnapshot(row.alegraSnapshotJson),
     webSuggestionJson: row.webSuggestionJson,
     hasMetadataWarning: Boolean(row.hasMetadataWarning),
     approvedChanges: Boolean(row.approvedChanges),
@@ -171,7 +186,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
 
     return IntakeSessionDetailSchema.parse({
       ...summary,
-      lines: lineRows.map(mapLineRow),
+      lines: lineRows.map(mapIntakeLineRow),
     })
   }
 
@@ -254,7 +269,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
           sessionId,
           barcode: normalizedBarcode,
           origin: 'local_draft',
-          alegraLookupStatus: 'idle',
+          alegraLookupStatus: 'pending',
           webEnrichStatus: 'idle',
           scannedQuantity: 1,
           syncedQuantity: 0,
@@ -275,16 +290,96 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
         .returning()
         .get()
 
+      const isNew = upserted.id === candidateId
+
+      if (isNew) {
+        tx.insert(backgroundJobs)
+          .values({
+            id: randomUUID(),
+            sessionId,
+            lineId: upserted.id,
+            barcode: normalizedBarcode,
+            jobType: 'alegra_lookup',
+            status: 'pending',
+            attempts: 0,
+            lastError: null,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoNothing()
+          .run()
+      }
+
       tx.update(intakeSessions)
         .set({ updatedAt: now })
         .where(eq(intakeSessions.id, sessionId))
         .run()
 
-      const line = mapLineRow(upserted)
+      const line = mapIntakeLineRow(upserted)
       return ScanBarcodeResponseSchema.parse({
         line,
-        isNew: upserted.id === candidateId,
+        isNew,
       })
+    })
+  }
+
+  const retryLineLookup = (sessionId: string, lineId: string): IntakeLine => {
+    return db.transaction((tx) => {
+      assertOpenSession(tx, sessionId)
+
+      const existing = tx
+        .select()
+        .from(intakeLines)
+        .where(and(eq(intakeLines.id, lineId), eq(intakeLines.sessionId, sessionId)))
+        .get()
+
+      if (!existing) {
+        throw new ApiError(404, 'NOT_FOUND', 'Línea de Ingreso no encontrada')
+      }
+
+      const now = new Date().toISOString()
+
+      const updated = tx
+        .update(intakeLines)
+        .set({
+          alegraLookupStatus: 'pending',
+          alegraLookupError: null,
+          updatedAt: now,
+        })
+        .where(and(eq(intakeLines.id, lineId), eq(intakeLines.sessionId, sessionId)))
+        .returning()
+        .get()
+
+      tx.insert(backgroundJobs)
+        .values({
+          id: randomUUID(),
+          sessionId,
+          lineId: existing.id,
+          barcode: existing.barcode,
+          jobType: 'alegra_lookup',
+          status: 'pending',
+          attempts: 0,
+          lastError: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [backgroundJobs.sessionId, backgroundJobs.barcode, backgroundJobs.jobType],
+          set: {
+            lineId: existing.id,
+            status: 'pending',
+            lastError: null,
+            updatedAt: now,
+          },
+        })
+        .run()
+
+      tx.update(intakeSessions)
+        .set({ updatedAt: now })
+        .where(eq(intakeSessions.id, sessionId))
+        .run()
+
+      return mapIntakeLineRow(updated)
     })
   }
 
@@ -354,7 +449,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
         .where(eq(intakeSessions.id, sessionId))
         .run()
 
-      return mapLineRow(updated)
+      return mapIntakeLineRow(updated)
     })
   }
 
@@ -402,6 +497,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
     getSessionSummary,
     updateSession,
     scanBarcode,
+    retryLineLookup,
     updateLine,
     deleteLine,
   }

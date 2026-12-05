@@ -264,6 +264,39 @@ describe('HTTP Edge Contract — AlegraHttpAdapter', () => {
     expect(Number(parsedUrl.searchParams.get('limit'))).toBeLessThanOrEqual(30)
   })
 
+  it('returns null when Alegra only returns partial reference matches and no exact trimmed match', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      jsonResponse([
+        {
+          id: '10',
+          name: 'Producto con sufijo',
+          reference: '770205701234599',
+          status: 'active',
+          price: [{ idPriceList: '1', price: 5000 }],
+          tax: [],
+        },
+        {
+          id: '11',
+          name: 'Producto con prefijo',
+          reference: '007702057012345',
+          status: 'active',
+          price: [{ idPriceList: '1', price: 6000 }],
+          tax: [],
+        },
+      ]),
+    )
+
+    const adapter = new AlegraHttpAdapter({
+      email: 'tienda@sanmiguel.co',
+      apiToken: 'token',
+      fetch: fetchMock,
+      sleep: async () => {},
+    })
+
+    const found = await adapter.findItemByReference('7702057012345')
+    expect(found).toBeNull()
+  })
+
   it('sends canonical POST /items, PUT /items/{id}, and POST /inventory-adjustments payloads', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

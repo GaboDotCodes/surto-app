@@ -12,6 +12,7 @@ const {
   lastScanFeedback,
   errorMessage,
   isAudioMuted,
+  sseConnectionStatus,
   isUpdatingSession,
   toggleAudioMute,
   setMode,
@@ -80,6 +81,20 @@ function onManualSubmit() {
         </div>
 
         <div class="flex flex-wrap items-center gap-2 text-xs">
+          <BaseBadge
+            v-if="sseConnectionStatus === 'connected'"
+            data-testid="sse-status-badge"
+            tone="success"
+          >
+            En vivo
+          </BaseBadge>
+          <BaseBadge
+            v-else-if="sseConnectionStatus === 'reconnecting' || sseConnectionStatus === 'connecting'"
+            data-testid="sse-status-badge"
+            tone="warning"
+          >
+            {{ sseConnectionStatus === 'reconnecting' ? 'Reconectando...' : 'Conectando...' }}
+          </BaseBadge>
           <BaseBadge :tone="isSessionReadonly ? 'neutral' : 'info'">
             {{
               isSessionReadonly

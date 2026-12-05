@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import {
+  AlegraItemPriceSchema,
+  AlegraItemTaxSchema,
+  AlegraItemWarehouseSchema,
+  AlegraStatusSchema,
+} from '../alegra/catalogs.js'
 import { AlegraIdSchema } from '../alegra/id.js'
 
 export const IntakeSessionStatusSchema = z.enum(['open', 'completed'])
@@ -32,6 +38,18 @@ export const IntakeSessionSummarySchema = z.object({
 })
 export type IntakeSessionSummary = z.infer<typeof IntakeSessionSummarySchema>
 
+export const AlegraItemSnapshotSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().nullable().default(null),
+  price: z.array(AlegraItemPriceSchema).default([]),
+  unitCost: z.number().min(0).nullable().default(null),
+  taxes: z.array(AlegraItemTaxSchema).default([]),
+  status: AlegraStatusSchema.default('active'),
+  warehouses: z.array(AlegraItemWarehouseSchema).default([]),
+  availableQuantity: z.number().nullable().optional(),
+})
+export type AlegraItemSnapshot = z.infer<typeof AlegraItemSnapshotSchema>
+
 export const IntakeLineSchema = z.object({
   id: z.string().min(1),
   sessionId: z.string().min(1),
@@ -51,6 +69,7 @@ export const IntakeLineSchema = z.object({
   draftTaxId: AlegraIdSchema.nullable(),
   taxSource: TaxSourceSchema.nullable(),
   alegraSnapshotJson: z.string().nullable(),
+  alegraSnapshot: AlegraItemSnapshotSchema.nullable().default(null),
   webSuggestionJson: z.string().nullable(),
   hasMetadataWarning: z.boolean(),
   approvedChanges: z.boolean(),
