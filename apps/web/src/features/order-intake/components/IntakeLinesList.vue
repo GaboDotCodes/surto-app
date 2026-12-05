@@ -11,11 +11,13 @@ const {
   isSessionReadonly,
   selectedLineId,
   retryingLineId,
+  enrichingLineId,
   selectLine,
   incrementLineQuantity,
   decrementLineQuantity,
   updateLineQuantity,
   retryLineLookup,
+  triggerLineEnrich,
   deleteLine,
 } = useOrderIntakeContext()
 
@@ -123,6 +125,15 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
                 <span v-if="formatCop(line.alegraSnapshot.unitCost)">
                   Costo: {{ formatCop(line.alegraSnapshot.unitCost) }}
                 </span>
+                <span v-if="formatCop(line.webSuggestion?.averagePriceCop)" class="text-sky-700">
+                  Mercado: {{ formatCop(line.webSuggestion?.averagePriceCop) }}
+                </span>
+              </div>
+              <div
+                v-else-if="formatCop(line.webSuggestion?.averagePriceCop)"
+                class="mt-0.5 text-xs text-sky-700"
+              >
+                Mercado: {{ formatCop(line.webSuggestion?.averagePriceCop) }}
               </div>
               <p
                 v-else-if="line.alegraLookupStatus === 'error' && line.alegraLookupError"
@@ -176,15 +187,28 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
               </div>
             </td>
             <td class="py-2 text-right">
-              <BaseButton
-                :data-testid="`delete-line-${line.id}`"
-                variant="ghost"
-                size="sm"
-                :disabled="isSessionReadonly || line.syncedQuantity > 0"
-                @click="deleteLine(line)"
-              >
-                Eliminar
-              </BaseButton>
+              <div class="inline-flex items-center gap-1">
+                <BaseButton
+                  v-if="line.origin === 'alegra_existing' && line.webEnrichStatus === 'idle'"
+                  :data-testid="`list-verify-web-${line.id}`"
+                  variant="secondary"
+                  size="sm"
+                  :loading="enrichingLineId === line.id"
+                  :disabled="isSessionReadonly"
+                  @click="triggerLineEnrich(line.id)"
+                >
+                  Verificar web
+                </BaseButton>
+                <BaseButton
+                  :data-testid="`delete-line-${line.id}`"
+                  variant="ghost"
+                  size="sm"
+                  :disabled="isSessionReadonly || line.syncedQuantity > 0"
+                  @click="deleteLine(line)"
+                >
+                  Eliminar
+                </BaseButton>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -234,6 +258,15 @@ async function onDirectQuantityChange(line: IntakeLine, event: Event) {
             <span v-if="formatCop(line.alegraSnapshot.unitCost)">
               Costo unit.: {{ formatCop(line.alegraSnapshot.unitCost) }}
             </span>
+            <span v-if="formatCop(line.webSuggestion?.averagePriceCop)" class="text-sky-700">
+              Mercado: {{ formatCop(line.webSuggestion?.averagePriceCop) }}
+            </span>
+          </p>
+          <p
+            v-else-if="formatCop(line.webSuggestion?.averagePriceCop)"
+            class="mt-0.5 text-xs text-sky-700"
+          >
+            Mercado sugerido: {{ formatCop(line.webSuggestion?.averagePriceCop) }}
           </p>
           <p
             v-else-if="line.alegraLookupStatus === 'error' && line.alegraLookupError"

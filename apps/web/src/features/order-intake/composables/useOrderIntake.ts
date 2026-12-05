@@ -16,6 +16,7 @@ import {
   useIntakeSessionsQuery,
   useRetryLineLookupMutation,
   useScanBarcodeMutation,
+  useTriggerLineWebEnrichMutation,
   useUpdateIntakeLineMutation,
   useUpdateIntakeSessionMutation,
 } from '@/queries/useOrderIntakeQueries'
@@ -44,6 +45,7 @@ export interface OrderIntakeContext extends FinalReviewSlice {
   isAudioMuted: Ref<boolean>
   sseConnectionStatus: Ref<SseConnectionStatus>
   retryingLineId: Ref<string | null>
+  enrichingLineId: Ref<string | null>
   isCreatingSession: ComputedRef<boolean>
   isUpdatingSession: ComputedRef<boolean>
   toggleAudioMute: () => void
@@ -59,6 +61,9 @@ export interface OrderIntakeContext extends FinalReviewSlice {
   updateLineQuantity: (line: IntakeLine, nextQuantity: number) => Promise<void>
   updateLineDraft: (lineId: string, patch: UpdateIntakeLineInput) => Promise<void>
   retryLineLookup: (line: IntakeLine) => Promise<void>
+  triggerLineEnrich: (lineId: string) => Promise<void>
+  applySuggestedPrice: (lineId: string) => Promise<void>
+  applyWebMetadata: (lineId: string) => Promise<void>
   deleteLine: (line: IntakeLine) => Promise<void>
   dismissError: () => void
 }
@@ -95,6 +100,7 @@ export function useOrderIntake(): OrderIntakeContext {
   const scanMutation = useScanBarcodeMutation()
   const updateLineMutation = useUpdateIntakeLineMutation()
   const retryLineLookupMutation = useRetryLineLookupMutation()
+  const triggerLineWebEnrichMutation = useTriggerLineWebEnrichMutation()
   const deleteLineMutation = useDeleteIntakeLineMutation()
 
   const { connectionStatus: sseConnectionStatus, latestSyncProgress } =
@@ -106,6 +112,7 @@ export function useOrderIntake(): OrderIntakeContext {
   const lastScanFeedback = ref<ScanFeedback | null>(null)
   const errorMessage = ref<string | null>(null)
   const retryingLineId = ref<string | null>(null)
+  const enrichingLineId = ref<string | null>(null)
 
   const sessions = computed<IntakeSessionSummary[]>(() => sessionsQuery.data.value?.sessions ?? [])
   const isLoadingSessions = computed(() => sessionsQuery.isPending.value)
@@ -439,6 +446,68 @@ export function useOrderIntake(): OrderIntakeContext {
     }
   }
 
+  const triggerLineEnrich = async (lineId: string) => {
+    const session = activeSession.value
+    if (!session) return
+
+    if (session.status === 'completed') {
+      errorMessage.value = 'La Sesión de Ingreso está finalizada en modo solo lectura'
+      audio.playError()
+      return
+    }
+
+    errorMessage.value = null
+    enrichingLineId.value = lineId
+    try {
+      await triggerLineWebEnrichMutation.mutateAsync({
+        sessionId: session.id,
+        lineId,
+      })
+    } catch (err) {
+      errorMessage.value = extractApiErrorMessage(
+        err,
+        'No se pudo iniciar la verificación web de la Línea de Ingreso',
+      )
+      audio.playError()
+    } finally {
+      if (enrichingLineId.value === lineId) {
+        enrichingLineId.value = null
+      }
+    }
+  }
+
+  const applySuggestedPrice = async (lineId: string) => {
+    const session = activeSession.value
+    if (!session || session.status === 'completed') return
+
+    const line = session.lines.find((item) => item.id === lineId)
+    const suggestedPrice = line?.webSuggestion?.averagePriceCop
+    if (!line || suggestedPrice == null) return
+
+    await updateLineDraft(lineId, {
+      draftSalePrice: suggestedPrice,
+      ...(line.origin === 'alegra_existing' ? { approvedChanges: true } : {}),
+    })
+  }
+
+  const applyWebMetadata = async (lineId: string) => {
+    const session = activeSession.value
+    if (!session || session.status === 'completed') return
+
+    const line = session.lines.find((item) => item.id === lineId)
+    const suggestion = line?.webSuggestion
+    if (!line || !suggestion) return
+
+    const patch: UpdateIntakeLineInput = {
+      draftName: suggestion.title,
+      ...(suggestion.presentation ? { draftPresentation: suggestion.presentation } : {}),
+      ...(suggestion.description ? { draftDescription: suggestion.description } : {}),
+      ...(line.origin === 'alegra_existing' ? { approvedChanges: true } : {}),
+    }
+
+    await updateLineDraft(lineId, patch)
+  }
+
   const deleteLine = async (line: IntakeLine) => {
     const session = activeSession.value
     if (!session) return
@@ -490,6 +559,7 @@ export function useOrderIntake(): OrderIntakeContext {
     isAudioMuted: audio.isMuted,
     sseConnectionStatus,
     retryingLineId,
+    enrichingLineId,
     isCreatingSession: computed(() => createSessionMutation.isPending.value),
     isUpdatingSession: computed(() => updateSessionMutation.isPending.value),
     toggleAudioMute: audio.toggleMute,
@@ -505,6 +575,9 @@ export function useOrderIntake(): OrderIntakeContext {
     updateLineQuantity,
     updateLineDraft,
     retryLineLookup,
+    triggerLineEnrich,
+    applySuggestedPrice,
+    applyWebMetadata,
     deleteLine,
     dismissError,
     ...finalReview,

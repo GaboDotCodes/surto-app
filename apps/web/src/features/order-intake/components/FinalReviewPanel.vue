@@ -5,14 +5,17 @@ import BaseBadge from '@/components/atoms/BaseBadge.vue'
 import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
+import WebSuggestionCard from './WebSuggestionCard.vue'
 
 const {
   activeSession,
   isSessionReadonly,
   errorMessage,
+  enrichingLineId,
   quickTaxOptions,
   draftLines,
   existingPendingLines,
+  metadataWarningLines,
   errorLines,
   syncedLines,
   syncBatches,
@@ -32,6 +35,9 @@ const {
   selectLineTax,
   updateLineDraft,
   retryLineLookup,
+  triggerLineEnrich,
+  applySuggestedPrice,
+  applyWebMetadata,
   executeSync,
   retrySyncBatch,
   dismissError,
@@ -82,11 +88,28 @@ function getFormForLine(line: IntakeLine): LocalLineForm {
 
 watch(
   () => activeSession.value?.lines,
-  (lines) => {
+  (lines, prevLines) => {
     if (!lines) return
+    const prevById = new Map((prevLines ?? []).map((item) => [item.id, item]))
     for (const line of lines) {
       if (!localForms[line.id]) {
         getFormForLine(line)
+        continue
+      }
+      const prev = prevById.get(line.id)
+      if (!prev) continue
+      const form = localForms[line.id]!
+      if (line.draftName !== prev.draftName && line.draftName != null) {
+        form.draftName = line.draftName
+      }
+      if (line.draftDescription !== prev.draftDescription && line.draftDescription != null) {
+        form.draftDescription = line.draftDescription
+      }
+      if (line.draftSalePrice !== prev.draftSalePrice && line.draftSalePrice != null) {
+        form.draftSalePrice = String(line.draftSalePrice)
+      }
+      if (line.draftUnitCost !== prev.draftUnitCost && line.draftUnitCost != null) {
+        form.draftUnitCost = String(line.draftUnitCost)
       }
     }
   },
@@ -224,7 +247,7 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
       </template>
 
       <div class="space-y-4">
-        <div class="grid gap-3 sm:grid-cols-4">
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div class="rounded-lg border border-sky-200 bg-sky-50/70 p-3">
             <p class="text-xs font-medium text-sky-800">Borradores de Producto</p>
             <p class="mt-1 text-2xl font-bold text-sky-950">{{ draftLines.length }}</p>
@@ -232,6 +255,10 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
           <div class="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
             <p class="text-xs font-medium text-emerald-800">Productos de Alegra pendientes</p>
             <p class="mt-1 text-2xl font-bold text-emerald-950">{{ existingPendingLines.length }}</p>
+          </div>
+          <div class="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+            <p class="text-xs font-medium text-amber-800">Alertas de divergencia</p>
+            <p class="mt-1 text-2xl font-bold text-amber-950">{{ metadataWarningLines.length }}</p>
           </div>
           <div class="rounded-lg border border-rose-200 bg-rose-50/70 p-3">
             <p class="text-xs font-medium text-rose-800">Errores y Reintentos</p>
@@ -318,6 +345,41 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
       </div>
     </BaseCard>
 
+    <!-- Alertas de divergencia de metadata (only shown when warnings exist) -->
+    <BaseCard
+      v-if="metadataWarningLines.length > 0"
+      data-testid="final-review-metadata-warnings"
+      title="Alertas de divergencia de metadata"
+      subtitle="Productos de Alegra cuyo nombre vigente es genérico o difiere de la Sugerencia Web."
+    >
+      <div class="space-y-3">
+        <div
+          v-for="line in metadataWarningLines"
+          :key="line.id"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs"
+        >
+          <div class="space-y-0.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono font-semibold text-slate-900">{{ line.barcode }}</span>
+              <BaseBadge tone="warning">Divergencia de metadata</BaseBadge>
+            </div>
+            <p class="text-slate-700">
+              Alegra: <strong>{{ line.alegraSnapshot?.name || 'Sin nombre' }}</strong> → Sugerencia
+              Web: <strong>{{ line.webSuggestion?.title || 'Sin título' }}</strong>
+            </p>
+          </div>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :disabled="isSessionReadonly || !line.webSuggestion"
+            @click="applyWebMetadata(line.id)"
+          >
+            Aplicar título y descripción web
+          </BaseButton>
+        </div>
+      </div>
+    </BaseCard>
+
     <!-- Group 1: Borradores de Producto -->
     <BaseCard
       data-testid="final-review-drafts"
@@ -370,6 +432,16 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
             $0. Puedes sincronizar así, pero conviene registrar el costo real para proteger el costo
             promedio en Alegra.
           </div>
+
+          <WebSuggestionCard
+            v-if="line.webEnrichStatus !== 'idle'"
+            :line="line"
+            :readonly="isSessionReadonly"
+            :enriching="enrichingLineId === line.id"
+            @enrich="triggerLineEnrich(line.id)"
+            @apply-price="applySuggestedPrice(line.id)"
+            @apply-metadata="applyWebMetadata(line.id)"
+          />
 
           <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div class="flex flex-col gap-1">
@@ -506,6 +578,9 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
               >
                 Inactivo en Alegra
               </BaseBadge>
+              <BaseBadge v-if="line.hasMetadataWarning" tone="warning">
+                Divergencia de metadata
+              </BaseBadge>
             </label>
 
             <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -520,6 +595,15 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
               </span>
             </div>
           </div>
+
+          <WebSuggestionCard
+            :line="line"
+            :readonly="isSessionReadonly"
+            :enriching="enrichingLineId === line.id"
+            @enrich="triggerLineEnrich(line.id)"
+            @apply-price="applySuggestedPrice(line.id)"
+            @apply-metadata="applyWebMetadata(line.id)"
+          />
 
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
             <label class="inline-flex items-center gap-2 font-medium text-slate-700">

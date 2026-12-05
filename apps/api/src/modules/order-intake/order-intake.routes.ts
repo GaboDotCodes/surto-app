@@ -158,6 +158,13 @@ export function createOrderIntakeRoutes({
       worker?.notify()
       return c.json(updated, 200)
     })
+    .post('/sessions/:id/lines/:lineId/enrich', (c) => {
+      const sessionId = c.req.param('id')
+      const lineId = c.req.param('lineId')
+      const updated = repository.triggerLineWebEnrich(sessionId, lineId)
+      worker?.notify()
+      return c.json(updated, 200)
+    })
     .patch('/sessions/:id/lines/:lineId', validate('json', UpdateIntakeLineSchema), (c) => {
       const sessionId = c.req.param('id')
       const lineId = c.req.param('lineId')

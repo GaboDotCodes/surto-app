@@ -36,6 +36,7 @@ export interface FinalReviewSlice {
   quickTaxOptions: ComputedRef<QuickTaxOption[]>
   draftLines: ComputedRef<IntakeLine[]>
   existingPendingLines: ComputedRef<IntakeLine[]>
+  metadataWarningLines: ComputedRef<IntakeLine[]>
   errorLines: ComputedRef<IntakeLine[]>
   syncedLines: ComputedRef<IntakeLine[]>
   syncBatches: ComputedRef<SyncBatch[]>
@@ -139,6 +140,12 @@ export function useFinalReview({
       (line) =>
         line.origin === 'alegra_existing' &&
         (line.scannedQuantity > line.syncedQuantity || line.approvedChanges),
+    ),
+  )
+
+  const metadataWarningLines = computed<IntakeLine[]>(() =>
+    (activeSession.value?.lines ?? []).filter(
+      (line) => line.origin === 'alegra_existing' && line.hasMetadataWarning,
     ),
   )
 
@@ -313,6 +320,7 @@ export function useFinalReview({
     quickTaxOptions,
     draftLines,
     existingPendingLines,
+    metadataWarningLines,
     errorLines,
     syncedLines,
     syncBatches,

@@ -23,6 +23,7 @@ import {
   retryIntakeLineLookup,
   retrySyncBatch,
   scanIntakeBarcode,
+  triggerLineWebEnrich,
   updateIntakeLine,
   updateIntakeSession,
 } from '@/api/orderIntakeApi'
@@ -216,6 +217,18 @@ export function useRetryLineLookupMutation() {
   return useMutation({
     mutationFn: ({ sessionId, lineId }: { sessionId: string; lineId: string }) =>
       retryIntakeLineLookup(sessionId, lineId),
+    onSuccess: (updatedLine, variables) => {
+      mergeLineIntoSessionCache(queryClient, variables.sessionId, updatedLine, false)
+    },
+  })
+}
+
+export function useTriggerLineWebEnrichMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ sessionId, lineId }: { sessionId: string; lineId: string }) =>
+      triggerLineWebEnrich(sessionId, lineId),
     onSuccess: (updatedLine, variables) => {
       mergeLineIntoSessionCache(queryClient, variables.sessionId, updatedLine, false)
     },

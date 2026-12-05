@@ -140,3 +140,15 @@ export const syncBatchItems = sqliteTable(
   },
   (table) => [index('sync_batch_items_batch_created_idx').on(table.batchId, table.createdAt)],
 )
+
+export const productLookupCache = sqliteTable(
+  'product_lookup_cache',
+  {
+    barcode: text('barcode').primaryKey(),
+    provider: text('provider').notNull(),
+    payloadJson: text('payload_json').notNull(),
+    fetchedAt: text('fetched_at').notNull(),
+    expiresAt: text('expires_at').notNull(),
+  },
+  (table) => [index('product_lookup_cache_expires_idx').on(table.expiresAt)],
+)
