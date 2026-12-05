@@ -6,6 +6,7 @@ import {
   AlegraStatusSchema,
 } from '../alegra/catalogs.js'
 import { AlegraIdSchema } from '../alegra/id.js'
+import { DetectedPackHintSchema, WebSuggestionSchema } from './enrichment.js'
 import { SyncBatchSchema } from './sync.js'
 
 export const IntakeSessionStatusSchema = z.enum(['open', 'completed'])
@@ -72,9 +73,11 @@ export const IntakeLineSchema = z.object({
   alegraSnapshotJson: z.string().nullable(),
   alegraSnapshot: AlegraItemSnapshotSchema.nullable().default(null),
   webSuggestionJson: z.string().nullable(),
+  webSuggestion: WebSuggestionSchema.nullable().default(null),
   hasMetadataWarning: z.boolean(),
   approvedChanges: z.boolean(),
   detectedPackHintJson: z.string().nullable(),
+  detectedPackHint: DetectedPackHintSchema.nullable().default(null),
   packagingRuleId: z.string().nullable(),
   packScanCount: z.number().int().min(0),
   syncStatus: SyncStatusSchema,

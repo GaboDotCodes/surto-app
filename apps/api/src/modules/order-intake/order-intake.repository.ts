@@ -3,19 +3,23 @@ import { and, desc, eq, sql } from 'drizzle-orm'
 import {
   AlegraItemSnapshotSchema,
   DeleteIntakeLineResponseSchema,
+  DetectedPackHintSchema,
   IntakeLineSchema,
   IntakeSessionDetailSchema,
   IntakeSessionSummarySchema,
   ScanBarcodeResponseSchema,
+  WebSuggestionSchema,
   type AlegraItemSnapshot,
   type CreateIntakeSessionInput,
   type DeleteIntakeLineResponse,
+  type DetectedPackHint,
   type IntakeLine,
   type IntakeSessionDetail,
   type IntakeSessionSummary,
   type ScanBarcodeResponse,
   type UpdateIntakeLineInput,
   type UpdateIntakeSessionInput,
+  type WebSuggestion,
 } from '@surto/shared'
 import { ApiError } from '../../core/http/error-handler.js'
 import type { DatabaseClient } from '../../db/client.js'
@@ -30,6 +34,7 @@ export interface OrderIntakeRepository {
   updateSession: (sessionId: string, input: UpdateIntakeSessionInput) => IntakeSessionSummary | null
   scanBarcode: (sessionId: string, barcode: string) => ScanBarcodeResponse
   retryLineLookup: (sessionId: string, lineId: string) => IntakeLine
+  triggerLineWebEnrich: (sessionId: string, lineId: string) => IntakeLine
   updateLine: (sessionId: string, lineId: string, input: UpdateIntakeLineInput) => IntakeLine
   deleteLine: (sessionId: string, lineId: string) => DeleteIntakeLineResponse
 }
@@ -51,7 +56,33 @@ function parseAlegraSnapshot(rawJson: string | null): AlegraItemSnapshot | null 
   }
 }
 
+function parseWebSuggestion(rawJson: string | null): WebSuggestion | null {
+  if (!rawJson) return null
+  try {
+    const parsed = JSON.parse(rawJson) as unknown
+    const result = WebSuggestionSchema.safeParse(parsed)
+    return result.success ? result.data : null
+  } catch {
+    return null
+  }
+}
+
+function parseDetectedPackHint(rawJson: string | null): DetectedPackHint | null {
+  if (!rawJson) return null
+  try {
+    const parsed = JSON.parse(rawJson) as unknown
+    const result = DetectedPackHintSchema.safeParse(parsed)
+    return result.success ? result.data : null
+  } catch {
+    return null
+  }
+}
+
 export function mapIntakeLineRow(row: typeof intakeLines.$inferSelect): IntakeLine {
+  const webSuggestion = parseWebSuggestion(row.webSuggestionJson)
+  const detectedPackHint =
+    parseDetectedPackHint(row.detectedPackHintJson) ?? webSuggestion?.detectedPackHint ?? null
+
   return IntakeLineSchema.parse({
     id: row.id,
     sessionId: row.sessionId,
@@ -73,9 +104,11 @@ export function mapIntakeLineRow(row: typeof intakeLines.$inferSelect): IntakeLi
     alegraSnapshotJson: row.alegraSnapshotJson,
     alegraSnapshot: parseAlegraSnapshot(row.alegraSnapshotJson),
     webSuggestionJson: row.webSuggestionJson,
+    webSuggestion,
     hasMetadataWarning: Boolean(row.hasMetadataWarning),
     approvedChanges: Boolean(row.approvedChanges),
     detectedPackHintJson: row.detectedPackHintJson,
+    detectedPackHint,
     packagingRuleId: row.packagingRuleId,
     packScanCount: row.packScanCount,
     syncStatus: row.syncStatus,
@@ -386,6 +419,65 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
     })
   }
 
+  const triggerLineWebEnrich = (sessionId: string, lineId: string): IntakeLine => {
+    return db.transaction((tx) => {
+      assertOpenSession(tx, sessionId)
+
+      const existing = tx
+        .select()
+        .from(intakeLines)
+        .where(and(eq(intakeLines.id, lineId), eq(intakeLines.sessionId, sessionId)))
+        .get()
+
+      if (!existing) {
+        throw new ApiError(404, 'NOT_FOUND', 'Línea de Ingreso no encontrada')
+      }
+
+      const now = new Date().toISOString()
+
+      const updated = tx
+        .update(intakeLines)
+        .set({
+          webEnrichStatus: 'pending',
+          updatedAt: now,
+        })
+        .where(and(eq(intakeLines.id, lineId), eq(intakeLines.sessionId, sessionId)))
+        .returning()
+        .get()
+
+      tx.insert(backgroundJobs)
+        .values({
+          id: randomUUID(),
+          sessionId,
+          lineId: existing.id,
+          barcode: existing.barcode,
+          jobType: 'web_enrich',
+          status: 'pending',
+          attempts: 0,
+          lastError: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [backgroundJobs.sessionId, backgroundJobs.barcode, backgroundJobs.jobType],
+          set: {
+            lineId: existing.id,
+            status: 'pending',
+            lastError: null,
+            updatedAt: now,
+          },
+        })
+        .run()
+
+      tx.update(intakeSessions)
+        .set({ updatedAt: now })
+        .where(eq(intakeSessions.id, sessionId))
+        .run()
+
+      return mapIntakeLineRow(updated)
+    })
+  }
+
   const updateLine = (
     sessionId: string,
     lineId: string,
@@ -501,6 +593,7 @@ export function createOrderIntakeRepository(dbClient: DatabaseClient): OrderInta
     updateSession,
     scanBarcode,
     retryLineLookup,
+    triggerLineWebEnrich,
     updateLine,
     deleteLine,
   }

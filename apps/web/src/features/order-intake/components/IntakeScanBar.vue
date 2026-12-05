@@ -16,6 +16,7 @@ const {
   isUpdatingSession,
   pendingReviewCount,
   toggleAudioMute,
+  toggleEnrichExisting,
   setMode,
   submitScan,
   openFinalReview,
@@ -80,6 +81,21 @@ function onManualSubmit() {
           >
             {{ isAudioMuted ? 'Audio silenciado' : 'Audio activo' }}
           </BaseButton>
+
+          <label
+            class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700"
+            :class="{ 'cursor-not-allowed opacity-60': isSessionReadonly || isUpdatingSession }"
+          >
+            <input
+              data-testid="toggle-enrich-existing"
+              type="checkbox"
+              :checked="activeSession.enrichExistingEnabled"
+              :disabled="isSessionReadonly || isUpdatingSession"
+              class="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+              @change="toggleEnrichExisting"
+            />
+            <span>Verificar existentes en internet</span>
+          </label>
 
           <BaseButton
             data-testid="open-final-review-btn"

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import {
   AlegraItemSnapshotSchema,
+  DEFAULT_METADATA_SIMILARITY_THRESHOLD,
   type AlegraItem,
   type AlegraItemSnapshot,
   type IntakeLine,
@@ -11,12 +12,16 @@ import { backgroundJobs, intakeLines, intakeSessions } from '../../db/schema.js'
 import { mapIntakeLineRow } from '../../modules/order-intake/order-intake.repository.js'
 import type { AlegraPort } from '../alegra/alegra.port.js'
 import type { SessionEventBus } from '../events/session-event-bus.js'
+import { NoneProductLookupAdapter, type ProductLookupPort } from '../lookup/product-lookup.port.js'
+import { evaluateMetadataWarning } from '../lookup/title-similarity.js'
 
-export type BackgroundJobType = 'alegra_lookup'
+export type BackgroundJobType = 'alegra_lookup' | 'web_enrich'
 
 export interface IntakeWorkerDeps {
   dbClient: DatabaseClient
   alegraPort: AlegraPort
+  productLookupPort?: ProductLookupPort
+  getMetadataSimilarityThreshold?: () => number
   eventBus: SessionEventBus
   maxConcurrency?: number
 }
@@ -49,16 +54,28 @@ function toAlegraSnapshot(item: AlegraItem): AlegraItemSnapshot {
   })
 }
 
-function toSafeErrorMessage(error: unknown): string {
+function toSafeErrorMessage(error: unknown, fallback = 'Error al consultar Alegra'): string {
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message.trim().slice(0, 240)
   }
-  return 'Error al consultar Alegra'
+  return fallback
+}
+
+function parseSnapshotName(rawJson: string | null): string | null {
+  if (!rawJson) return null
+  try {
+    const parsed = AlegraItemSnapshotSchema.safeParse(JSON.parse(rawJson) as unknown)
+    return parsed.success ? parsed.data.name : null
+  } catch {
+    return null
+  }
 }
 
 export function createIntakeWorker({
   dbClient,
   alegraPort,
+  productLookupPort = new NoneProductLookupAdapter(),
+  getMetadataSimilarityThreshold = () => DEFAULT_METADATA_SIMILARITY_THRESHOLD,
   eventBus,
   maxConcurrency = 3,
 }: IntakeWorkerDeps): IntakeWorker {
@@ -143,6 +160,35 @@ export function createIntakeWorker({
           .onConflictDoNothing()
           .run()
       }
+
+      const orphanedWebPendingLines = tx
+        .select({
+          id: intakeLines.id,
+          sessionId: intakeLines.sessionId,
+          barcode: intakeLines.barcode,
+        })
+        .from(intakeLines)
+        .innerJoin(intakeSessions, eq(intakeSessions.id, intakeLines.sessionId))
+        .where(and(eq(intakeLines.webEnrichStatus, 'pending'), eq(intakeSessions.status, 'open')))
+        .all()
+
+      for (const line of orphanedWebPendingLines) {
+        tx.insert(backgroundJobs)
+          .values({
+            id: randomUUID(),
+            sessionId: line.sessionId,
+            lineId: line.id,
+            barcode: line.barcode,
+            jobType: 'web_enrich',
+            status: 'pending',
+            attempts: 0,
+            lastError: null,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoNothing()
+          .run()
+      }
     })
   }
 
@@ -213,6 +259,12 @@ export function createIntakeWorker({
           return
         }
 
+        const sessionRow = tx
+          .select({ enrichExistingEnabled: intakeSessions.enrichExistingEnabled })
+          .from(intakeSessions)
+          .where(eq(intakeSessions.id, job.sessionId))
+          .get()
+
         if (found) {
           const snapshot = toAlegraSnapshot(found)
           const firstTaxId = snapshot.taxes[0]?.id ?? null
@@ -224,6 +276,8 @@ export function createIntakeWorker({
             current.draftTaxId === null && firstTaxId !== null ? firstTaxId : current.draftTaxId
           const nextTaxSource =
             current.draftTaxId === null && firstTaxId !== null ? 'alegra' : current.taxSource
+          const shouldEnqueueWeb =
+            Boolean(sessionRow?.enrichExistingEnabled) && current.webEnrichStatus !== 'ready'
 
           // CRITICAL: Never overwrite scannedQuantity or syncedQuantity!
           const updatedRow = tx
@@ -234,6 +288,7 @@ export function createIntakeWorker({
               alegraLookupStatus: 'ready',
               alegraLookupError: null,
               alegraSnapshotJson: JSON.stringify(snapshot),
+              webEnrichStatus: shouldEnqueueWeb ? 'pending' : current.webEnrichStatus,
               draftUnitCost: nextDraftUnitCost,
               draftTaxId: nextDraftTaxId,
               taxSource: nextTaxSource,
@@ -243,8 +298,28 @@ export function createIntakeWorker({
             .returning()
             .get()
 
+          if (shouldEnqueueWeb) {
+            tx.insert(backgroundJobs)
+              .values({
+                id: randomUUID(),
+                sessionId: job.sessionId,
+                lineId: current.id,
+                barcode: current.barcode,
+                jobType: 'web_enrich',
+                status: 'pending',
+                attempts: 0,
+                lastError: null,
+                createdAt: now,
+                updatedAt: now,
+              })
+              .onConflictDoNothing()
+              .run()
+          }
+
           updatedLine = mapIntakeLineRow(updatedRow)
         } else {
+          const shouldEnqueueWeb = current.webEnrichStatus !== 'ready'
+
           // CRITICAL: Never overwrite scannedQuantity or syncedQuantity!
           const updatedRow = tx
             .update(intakeLines)
@@ -254,11 +329,30 @@ export function createIntakeWorker({
               alegraLookupStatus: 'no_match',
               alegraLookupError: null,
               alegraSnapshotJson: null,
+              webEnrichStatus: shouldEnqueueWeb ? 'pending' : current.webEnrichStatus,
               updatedAt: now,
             })
             .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
             .returning()
             .get()
+
+          if (shouldEnqueueWeb) {
+            tx.insert(backgroundJobs)
+              .values({
+                id: randomUUID(),
+                sessionId: job.sessionId,
+                lineId: current.id,
+                barcode: current.barcode,
+                jobType: 'web_enrich',
+                status: 'pending',
+                attempts: 0,
+                lastError: null,
+                createdAt: now,
+                updatedAt: now,
+              })
+              .onConflictDoNothing()
+              .run()
+          }
 
           updatedLine = mapIntakeLineRow(updatedRow)
         }
@@ -339,6 +433,187 @@ export function createIntakeWorker({
     }
   }
 
+  const processWebEnrich = async (job: ClaimedJob): Promise<void> => {
+    if (!isDbOpen()) return
+
+    const preCheck = db
+      .select({ id: intakeLines.id })
+      .from(intakeLines)
+      .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+      .get()
+
+    if (!preCheck) {
+      return
+    }
+
+    try {
+      const suggestion = await productLookupPort.lookupByBarcode(job.barcode)
+      if (!isDbOpen()) return
+
+      const now = new Date().toISOString()
+      let updatedLine: IntakeLine | null = null
+
+      db.transaction((tx) => {
+        const current = tx
+          .select()
+          .from(intakeLines)
+          .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+          .get()
+
+        if (!current) {
+          return
+        }
+
+        if (!suggestion) {
+          // CRITICAL: Never overwrite scannedQuantity or syncedQuantity!
+          const updatedRow = tx
+            .update(intakeLines)
+            .set({
+              webEnrichStatus: 'no_match',
+              updatedAt: now,
+            })
+            .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+            .returning()
+            .get()
+
+          updatedLine = mapIntakeLineRow(updatedRow)
+        } else {
+          const webSuggestionJson = JSON.stringify(suggestion)
+          const detectedPackHintJson = suggestion.detectedPackHint
+            ? JSON.stringify(suggestion.detectedPackHint)
+            : current.detectedPackHintJson
+
+          if (current.origin === 'local_draft') {
+            // Pre-fill only empty fields so manual operator edits are preserved
+            const updatedRow = tx
+              .update(intakeLines)
+              .set({
+                webEnrichStatus: 'ready',
+                webSuggestionJson,
+                detectedPackHintJson,
+                hasMetadataWarning: false,
+                draftName: current.draftName ?? suggestion.title,
+                draftPresentation: current.draftPresentation ?? suggestion.presentation,
+                draftDescription: current.draftDescription ?? suggestion.description,
+                draftSalePrice: current.draftSalePrice ?? suggestion.averagePriceCop,
+                updatedAt: now,
+              })
+              .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+              .returning()
+              .get()
+
+            updatedLine = mapIntakeLineRow(updatedRow)
+          } else {
+            // Existing Alegra product: keep user in control (never overwrite Alegra data silently)
+            const alegraName = parseSnapshotName(current.alegraSnapshotJson)
+            const threshold = getMetadataSimilarityThreshold()
+            const hasMetadataWarning = evaluateMetadataWarning(
+              alegraName,
+              suggestion.title,
+              threshold,
+              current.barcode,
+            )
+
+            const updatedRow = tx
+              .update(intakeLines)
+              .set({
+                webEnrichStatus: 'ready',
+                webSuggestionJson,
+                detectedPackHintJson,
+                hasMetadataWarning,
+                updatedAt: now,
+              })
+              .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+              .returning()
+              .get()
+
+            updatedLine = mapIntakeLineRow(updatedRow)
+          }
+        }
+
+        tx.update(backgroundJobs)
+          .set({
+            status: 'completed',
+            lastError: null,
+            updatedAt: now,
+          })
+          .where(eq(backgroundJobs.id, job.id))
+          .run()
+
+        tx.update(intakeSessions)
+          .set({ updatedAt: now })
+          .where(eq(intakeSessions.id, job.sessionId))
+          .run()
+      })
+
+      if (updatedLine) {
+        eventBus.publish(job.sessionId, {
+          type: 'line_updated',
+          sessionId: job.sessionId,
+          line: updatedLine,
+          timestamp: now,
+        })
+      }
+    } catch (error) {
+      if (!isDbOpen()) return
+
+      const now = new Date().toISOString()
+      const message = toSafeErrorMessage(error, 'Error al consultar Sugerencia Web')
+      let updatedLine: IntakeLine | null = null
+
+      db.transaction((tx) => {
+        const current = tx
+          .select()
+          .from(intakeLines)
+          .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+          .get()
+
+        if (!current) {
+          return
+        }
+
+        const updatedRow = tx
+          .update(intakeLines)
+          .set({
+            webEnrichStatus: 'error',
+            updatedAt: now,
+          })
+          .where(and(eq(intakeLines.id, job.lineId), eq(intakeLines.sessionId, job.sessionId)))
+          .returning()
+          .get()
+
+        updatedLine = mapIntakeLineRow(updatedRow)
+
+        tx.update(backgroundJobs)
+          .set({
+            status: 'failed',
+            lastError: message,
+            updatedAt: now,
+          })
+          .where(eq(backgroundJobs.id, job.id))
+          .run()
+      })
+
+      if (updatedLine) {
+        eventBus.publish(job.sessionId, {
+          type: 'line_updated',
+          sessionId: job.sessionId,
+          line: updatedLine,
+          timestamp: now,
+        })
+        eventBus.publish(job.sessionId, {
+          type: 'lookup_error',
+          sessionId: job.sessionId,
+          lineId: job.lineId,
+          barcode: job.barcode,
+          source: 'web',
+          message,
+          timestamp: now,
+        })
+      }
+    }
+  }
+
   const drain = () => {
     drainScheduled = false
     if (!running || !isDbOpen()) {
@@ -356,6 +631,8 @@ export function createIntakeWorker({
         try {
           if (job.jobType === 'alegra_lookup') {
             await processAlegraLookup(job)
+          } else if (job.jobType === 'web_enrich') {
+            await processWebEnrich(job)
           }
         } finally {
           activeCount -= 1

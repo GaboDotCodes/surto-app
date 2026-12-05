@@ -8,6 +8,13 @@ import {
 } from './core/events/session-event-bus.js'
 import { errorHandler, notFoundHandler } from './core/http/error-handler.js'
 import { createRequestLogger } from './core/http/request-logger.js'
+import { CachedProductLookupAdapter } from './core/lookup/cached-lookup.adapter.js'
+import {
+  NoneProductLookupAdapter,
+  type ProductLookupPort,
+} from './core/lookup/product-lookup.port.js'
+import { SerperLookupAdapter } from './core/lookup/serper-lookup.adapter.js'
+import { TavilyLookupAdapter } from './core/lookup/tavily-lookup.adapter.js'
 import { createIntakeWorker, type IntakeWorker } from './core/queue/intake-worker.js'
 import type { DatabaseClient } from './db/client.js'
 import { createHealthRoutes } from './modules/health/health.routes.js'
@@ -21,10 +28,12 @@ export interface AppDependencies {
   dbClient: DatabaseClient
   env: ApiEnv
   alegraPort?: AlegraPort
+  productLookupPort?: ProductLookupPort
   eventBus?: SessionEventBus
   worker?: IntakeWorker
   autoStartWorker?: boolean
   sseHeartbeatIntervalMs?: number
+  now?: () => Date
   version?: string
 }
 
@@ -37,30 +46,48 @@ function createDefaultAlegraPort(env: ApiEnv): AlegraPort {
   return new AlegraHttpAdapter({ email, apiToken })
 }
 
+function createDefaultProductLookupPort(env: ApiEnv, now?: () => Date): ProductLookupPort {
+  const apiKey = env.SEARCH_API_KEY.trim()
+  if (!apiKey || env.SEARCH_PROVIDER === 'none') {
+    return new NoneProductLookupAdapter()
+  }
+  if (env.SEARCH_PROVIDER === 'serper') {
+    return new SerperLookupAdapter({ apiKey, now })
+  }
+  if (env.SEARCH_PROVIDER === 'tavily') {
+    return new TavilyLookupAdapter({ apiKey, now })
+  }
+  return new NoneProductLookupAdapter()
+}
+
+function wrapWithLookupCache(
+  dbClient: DatabaseClient,
+  port: ProductLookupPort,
+  now?: () => Date,
+): ProductLookupPort {
+  if (port instanceof CachedProductLookupAdapter || port instanceof NoneProductLookupAdapter) {
+    return port
+  }
+  return new CachedProductLookupAdapter({ dbClient, inner: port, now })
+}
+
 export function createAppRuntime({
   dbClient,
   env,
   alegraPort,
+  productLookupPort,
   eventBus,
   worker,
   autoStartWorker = true,
   sseHeartbeatIntervalMs,
+  now,
   version = '0.1.0',
 }: AppDependencies) {
   const app = new Hono()
   const resolvedAlegraPort = alegraPort ?? createDefaultAlegraPort(env)
+  const rawProductLookupPort = productLookupPort ?? createDefaultProductLookupPort(env, now)
+  const resolvedProductLookupPort = wrapWithLookupCache(dbClient, rawProductLookupPort, now)
   const resolvedEventBus = eventBus ?? createSessionEventBus()
-  const resolvedWorker =
-    worker ??
-    createIntakeWorker({
-      dbClient,
-      alegraPort: resolvedAlegraPort,
-      eventBus: resolvedEventBus,
-    })
-
-  if (autoStartWorker) {
-    resolvedWorker.start()
-  }
 
   const settingsRepository = createSettingsRepository(dbClient)
   const settingsService = createSettingsService({
@@ -68,6 +95,22 @@ export function createAppRuntime({
     alegraPort: resolvedAlegraPort,
     env,
   })
+
+  const resolvedWorker =
+    worker ??
+    createIntakeWorker({
+      dbClient,
+      alegraPort: resolvedAlegraPort,
+      productLookupPort: resolvedProductLookupPort,
+      getMetadataSimilarityThreshold: () =>
+        settingsService.getOperationalSettings().metadataSimilarityThreshold,
+      eventBus: resolvedEventBus,
+    })
+
+  if (autoStartWorker) {
+    resolvedWorker.start()
+  }
+
   const syncBatchService = createSyncBatchService({
     dbClient,
     alegraPort: resolvedAlegraPort,
@@ -98,6 +141,7 @@ export function createAppRuntime({
     worker: resolvedWorker,
     eventBus: resolvedEventBus,
     alegraPort: resolvedAlegraPort,
+    productLookupPort: resolvedProductLookupPort,
   }
 }
 

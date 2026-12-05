@@ -4,6 +4,7 @@ import {
   ApiErrorCodeSchema,
   CreateIntakeSessionSchema,
   DeleteIntakeLineResponseSchema,
+  DetectedPackHintSchema,
   ExecuteSyncBatchInputSchema,
   IntakeLineOriginSchema,
   IntakeLineSchema,
@@ -15,6 +16,7 @@ import {
   LookupStatusSchema,
   ORDER_INTAKE_SSE_EVENT_TYPES,
   OrderIntakeSseEventSchema,
+  PriceSourceSchema,
   RetrySyncBatchInputSchema,
   ScanBarcodeResponseSchema,
   ScanBarcodeSchema,
@@ -28,6 +30,8 @@ import {
   TaxSourceSchema,
   UpdateIntakeLineSchema,
   UpdateIntakeSessionSchema,
+  WebSuggestionProviderSchema,
+  WebSuggestionSchema,
 } from '../index.js'
 
 describe('@surto/shared order-intake contracts', () => {
@@ -406,5 +410,87 @@ describe('@surto/shared order-intake contracts', () => {
     })
     expect(detail.syncBatches).toHaveLength(1)
     expect(detail.syncBatches[0]?.id).toBe('batch-1')
+  })
+
+  it('validates WebSuggestionSchema, PriceSourceSchema, DetectedPackHintSchema, and typed enrichment fields on IntakeLineSchema', () => {
+    expect(WebSuggestionProviderSchema.options).toEqual([
+      'serper',
+      'tavily',
+      'cache',
+      'fake',
+      'none',
+    ])
+
+    const packHint = DetectedPackHintSchema.parse({
+      isPack: true,
+      suggestedUnitsPerPack: 10,
+      matchedPhrase: 'caja x 10 sobres',
+      rawTitle: 'Dolex Gripa Caja x 10 Sobres',
+    })
+    expect(packHint.isPack).toBe(true)
+    expect(packHint.suggestedUnitsPerPack).toBe(10)
+
+    const source = PriceSourceSchema.parse({
+      store: 'Farmatodo',
+      priceCop: 12500,
+      url: 'https://www.farmatodo.com.co/producto/dolex',
+    })
+    expect(source.priceCop).toBe(12500)
+
+    const suggestion = WebSuggestionSchema.parse({
+      barcode: '7702057011234',
+      title: 'Dolex Gripa Caja x 10 Sobres',
+      presentation: 'Caja x 10 sobres',
+      description: 'Analgésico antigripal para síntomas de gripa',
+      imageUrl: 'https://cdn.farmatodo.com.co/dolex.jpg',
+      averagePriceCop: 12800,
+      minPriceCop: 12000,
+      maxPriceCop: 13600,
+      sourceCount: 3,
+      sources: [source],
+      provider: 'serper',
+      detectedPackHint: packHint,
+      fetchedAt: '2026-12-05T12:00:00.000Z',
+    })
+    expect(suggestion.averagePriceCop).toBe(12800)
+    expect(suggestion.detectedPackHint?.suggestedUnitsPerPack).toBe(10)
+
+    const line = IntakeLineSchema.parse({
+      id: 'line-web',
+      sessionId: 'session-1',
+      barcode: '7702057011234',
+      origin: 'local_draft',
+      alegraItemId: null,
+      alegraLookupStatus: 'no_match',
+      alegraLookupError: null,
+      webEnrichStatus: 'ready',
+      scannedQuantity: 1,
+      syncedQuantity: 0,
+      draftName: suggestion.title,
+      draftPresentation: suggestion.presentation,
+      draftDescription: suggestion.description,
+      draftSalePrice: suggestion.averagePriceCop,
+      draftUnitCost: null,
+      draftTaxId: null,
+      taxSource: null,
+      alegraSnapshotJson: null,
+      webSuggestionJson: JSON.stringify(suggestion),
+      webSuggestion: suggestion,
+      hasMetadataWarning: false,
+      approvedChanges: false,
+      detectedPackHintJson: JSON.stringify(packHint),
+      detectedPackHint: packHint,
+      packagingRuleId: null,
+      packScanCount: 0,
+      syncStatus: 'pending',
+      syncError: null,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:01:00.000Z',
+    })
+
+    expect(line.webSuggestion?.title).toBe('Dolex Gripa Caja x 10 Sobres')
+    expect(line.webSuggestion?.averagePriceCop).toBe(12800)
+    expect(line.detectedPackHint?.isPack).toBe(true)
+    expect(line.detectedPackHint?.suggestedUnitsPerPack).toBe(10)
   })
 })

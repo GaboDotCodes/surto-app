@@ -6,13 +6,18 @@ import BaseCard from '@/components/atoms/BaseCard.vue'
 import BaseInput from '@/components/atoms/BaseInput.vue'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
 import IntakeLineLookupBadges from './IntakeLineLookupBadges.vue'
+import WebSuggestionCard from './WebSuggestionCard.vue'
 
 const {
   selectedLine,
   isSessionReadonly,
   retryingLineId,
+  enrichingLineId,
   updateLineDraft,
   retryLineLookup,
+  triggerLineEnrich,
+  applySuggestedPrice,
+  applyWebMetadata,
 } = useOrderIntakeContext()
 
 const copFormatter = new Intl.NumberFormat('es-CO', {
@@ -178,6 +183,16 @@ async function onSaveDraft() {
           </BaseBadge>
         </div>
       </div>
+
+      <WebSuggestionCard
+        v-if="selectedLine.alegraLookupStatus !== 'pending'"
+        :line="selectedLine"
+        :readonly="isSessionReadonly"
+        :enriching="enrichingLineId === selectedLine.id"
+        @enrich="triggerLineEnrich(selectedLine.id)"
+        @apply-price="applySuggestedPrice(selectedLine.id)"
+        @apply-metadata="applyWebMetadata(selectedLine.id)"
+      />
 
       <BaseInput
         id="draft-name"

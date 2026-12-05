@@ -100,6 +100,16 @@ export async function retryIntakeLineLookup(
   return IntakeLineSchema.parse(response.data)
 }
 
+export async function triggerLineWebEnrich(
+  sessionId: string,
+  lineId: string,
+): Promise<IntakeLine> {
+  const response = await httpClient.post<unknown>(
+    `${BASE_PATH}/sessions/${sessionId}/lines/${lineId}/enrich`,
+  )
+  return IntakeLineSchema.parse(response.data)
+}
+
 export async function executeSyncBatch(
   sessionId: string,
   input: ExecuteSyncBatchInput = {},

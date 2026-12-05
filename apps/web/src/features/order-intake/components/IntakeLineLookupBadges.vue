@@ -49,5 +49,22 @@ const emit = defineEmits<{
     </template>
 
     <BaseBadge v-else tone="info">Borrador de Producto</BaseBadge>
+
+    <BaseBadge v-if="line.webEnrichStatus === 'pending'" tone="warning">
+      Consultando web...
+    </BaseBadge>
+    <BaseBadge v-else-if="line.webEnrichStatus === 'ready'" tone="info">
+      Sugerencia Web
+    </BaseBadge>
+    <BaseBadge v-else-if="line.webEnrichStatus === 'no_match'" tone="neutral">
+      Sin coincidencia web
+    </BaseBadge>
+
+    <BaseBadge v-if="line.hasMetadataWarning" tone="warning">
+      Divergencia de metadata
+    </BaseBadge>
+    <BaseBadge v-if="line.detectedPackHint?.isPack" tone="warning">
+      Empaque Contenedor
+    </BaseBadge>
   </div>
 </template>
