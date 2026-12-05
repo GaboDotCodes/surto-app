@@ -1,10 +1,11 @@
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
 import type { HealthResponse } from '@surto/shared'
 import App from '@/App.vue'
 import * as healthApi from '@/api/healthApi'
+import * as orderIntakeApi from '@/api/orderIntakeApi'
 import { createAppRouter } from '@/router'
 
 async function mountAppAt(initialRoute = '/addons/order-intake') {
@@ -31,6 +32,10 @@ async function mountAppAt(initialRoute = '/addons/order-intake') {
 }
 
 describe('Seam 2 — Addon Shell (Vue 3 4-Layer + provide/inject + TanStack Vue Query)', () => {
+  beforeEach(() => {
+    vi.spyOn(orderIntakeApi, 'listIntakeSessions').mockResolvedValue({ sessions: [] })
+  })
+
   afterEach(() => {
     vi.restoreAllMocks()
   })

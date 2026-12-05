@@ -1,7 +1,61 @@
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 export const systemMeta = sqliteTable('system_meta', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+export const intakeSessions = sqliteTable('intake_sessions', {
+  id: text('id').primaryKey(),
+  label: text('label'),
+  status: text('status').notNull().default('open'),
+  mode: text('mode').notNull().default('assisted'),
+  enrichExistingEnabled: integer('enrich_existing_enabled', { mode: 'boolean' })
+    .notNull()
+    .default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+export const intakeLines = sqliteTable(
+  'intake_lines',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => intakeSessions.id, { onDelete: 'cascade' }),
+    barcode: text('barcode').notNull(),
+    origin: text('origin').notNull().default('local_draft'),
+    alegraItemId: text('alegra_item_id'),
+    alegraLookupStatus: text('alegra_lookup_status').notNull().default('idle'),
+    alegraLookupError: text('alegra_lookup_error'),
+    webEnrichStatus: text('web_enrich_status').notNull().default('idle'),
+    scannedQuantity: integer('scanned_quantity').notNull().default(1),
+    syncedQuantity: integer('synced_quantity').notNull().default(0),
+    draftName: text('draft_name'),
+    draftPresentation: text('draft_presentation'),
+    draftDescription: text('draft_description'),
+    draftSalePrice: real('draft_sale_price'),
+    draftUnitCost: real('draft_unit_cost'),
+    draftTaxId: text('draft_tax_id'),
+    taxSource: text('tax_source'),
+    alegraSnapshotJson: text('alegra_snapshot_json'),
+    webSuggestionJson: text('web_suggestion_json'),
+    hasMetadataWarning: integer('has_metadata_warning', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    approvedChanges: integer('approved_changes', { mode: 'boolean' }).notNull().default(false),
+    detectedPackHintJson: text('detected_pack_hint_json'),
+    packagingRuleId: text('packaging_rule_id'),
+    packScanCount: integer('pack_scan_count').notNull().default(0),
+    syncStatus: text('sync_status').notNull().default('pending'),
+    syncError: text('sync_error'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('intake_lines_session_barcode_unique').on(table.sessionId, table.barcode),
+    index('intake_lines_session_updated_idx').on(table.sessionId, table.updatedAt),
+  ],
+)

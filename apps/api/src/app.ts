@@ -4,6 +4,7 @@ import type { DatabaseClient } from './db/client.js'
 import { errorHandler, notFoundHandler } from './core/http/error-handler.js'
 import { createRequestLogger } from './core/http/request-logger.js'
 import { createHealthRoutes } from './modules/health/health.routes.js'
+import { createOrderIntakeRoutes } from './modules/order-intake/order-intake.routes.js'
 
 export interface AppDependencies {
   dbClient: DatabaseClient
@@ -18,7 +19,9 @@ export function createApp({ dbClient, env, version = '0.1.0' }: AppDependencies)
   app.onError(errorHandler)
   app.notFound(notFoundHandler)
 
-  const routes = app.route('/api/health', createHealthRoutes({ dbClient, version }))
+  const routes = app
+    .route('/api/health', createHealthRoutes({ dbClient, version }))
+    .route('/api/addons/order-intake', createOrderIntakeRoutes({ dbClient }))
 
   return routes
 }

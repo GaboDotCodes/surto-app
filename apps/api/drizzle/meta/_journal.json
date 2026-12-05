@@ -8,6 +8,13 @@
       "when": 1796455470220,
       "tag": "0000_overconfident_blindfold",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796456074021,
+      "tag": "0001_outgoing_whirlwind",
+      "breakpoints": true
     }
   ]
 }
