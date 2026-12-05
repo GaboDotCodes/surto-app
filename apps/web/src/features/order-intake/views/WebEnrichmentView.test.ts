@@ -253,6 +253,8 @@ describe('Seam 2 — Web Enrichment UI, Existing Toggle, Price Comparison & Meta
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [existingLine],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const mocks = setupLayer1Mocks(session)
@@ -427,6 +429,8 @@ describe('Seam 2 — Web Enrichment UI, Existing Toggle, Price Comparison & Meta
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [divergentExisting, enrichedDraft, noMatchDraft],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const mocks = setupLayer1Mocks(session)

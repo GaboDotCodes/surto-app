@@ -1,6 +1,7 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/vue-query'
 import type {
+  ConfirmInvoiceLineMatchInput,
   CreateIntakeSessionInput,
   ExecuteSyncBatchInput,
   IntakeLine,
@@ -16,6 +17,7 @@ import type {
   UpdateIntakeSessionInput,
 } from '@surto/shared'
 import {
+  confirmInvoiceLineMatch,
   createIntakeSession,
   deleteIntakeLine,
   executeSyncBatch,
@@ -29,6 +31,7 @@ import {
   triggerLineWebEnrich,
   updateIntakeLine,
   updateIntakeSession,
+  uploadSupplierInvoice,
 } from '@/api/orderIntakeApi'
 import { orderIntakeKeys } from './orderIntakeKeys'
 
@@ -331,6 +334,54 @@ export function useRetrySyncBatchMutation() {
   })
 }
 
+export function useUploadSupplierInvoiceMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ sessionId, file }: { sessionId: string; file: File }) =>
+      uploadSupplierInvoice(sessionId, file),
+    onSuccess: (invoice, variables) => {
+      queryClient.setQueryData<IntakeSessionDetail>(
+        orderIntakeKeys.session(variables.sessionId),
+        (prev) => (prev ? { ...prev, supplierInvoice: invoice, updatedAt: invoice.updatedAt } : prev),
+      )
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.session(variables.sessionId) })
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.sessions() })
+    },
+  })
+}
+
+export function useConfirmInvoiceLineMatchMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      sessionId,
+      invoiceLineId,
+      input,
+    }: {
+      sessionId: string
+      invoiceLineId: string
+      input: ConfirmInvoiceLineMatchInput
+    }) => confirmInvoiceLineMatch(sessionId, invoiceLineId, input),
+    onSuccess: (result, variables) => {
+      mergeLineIntoSessionCache(queryClient, variables.sessionId, result.line, false)
+      queryClient.setQueryData<IntakeSessionDetail>(
+        orderIntakeKeys.session(variables.sessionId),
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                supplierInvoice: result.invoice,
+                updatedAt: result.invoice.updatedAt,
+              }
+            : prev,
+      )
+      void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.session(variables.sessionId) })
+    },
+  })
+}
+
 export function useOrderIntakeCacheSync() {
   const queryClient = useQueryClient()
 
@@ -353,6 +404,10 @@ export function useOrderIntakeCacheSync() {
     }
   }
 
+  const applyInvoiceMatched = (sessionId: string) => {
+    void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.session(sessionId) })
+  }
+
   const resyncSession = (sessionId: string) => {
     void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.session(sessionId) })
     void queryClient.invalidateQueries({ queryKey: orderIntakeKeys.sessions() })
@@ -361,6 +416,7 @@ export function useOrderIntakeCacheSync() {
   return {
     applyLineUpdate,
     applySyncProgress,
+    applyInvoiceMatched,
     resyncSession,
   }
 }

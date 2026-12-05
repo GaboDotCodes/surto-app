@@ -6,6 +6,7 @@ import BaseButton from '@/components/atoms/BaseButton.vue'
 import BaseCard from '@/components/atoms/BaseCard.vue'
 import { useOrderIntakeContext } from '../context/orderIntakeContext'
 import PackagingRulePanel from './PackagingRulePanel.vue'
+import SupplierInvoicePanel from './SupplierInvoicePanel.vue'
 import WebSuggestionCard from './WebSuggestionCard.vue'
 
 const {
@@ -351,6 +352,9 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
       </div>
     </BaseCard>
 
+    <!-- Factura de Proveedor (XML UBL 2.1 DIAN / ZIP) y Conciliación -->
+    <SupplierInvoicePanel />
+
     <!-- Alertas de empaque sin vincular (Modo Auto & Modo Asistido) -->
     <BaseCard
       v-if="unlinkedPackHintLines.length > 0"
@@ -455,6 +459,30 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
             <BaseBadge v-if="!line.draftName || line.draftSalePrice == null" tone="danger">
               Falta nombre o precio de venta
             </BaseBadge>
+          </div>
+
+          <div
+            v-if="line.invoiceMatch"
+            :data-testid="`draft-invoice-match-${line.id}`"
+            class="rounded-md border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs text-teal-950"
+          >
+            <p class="font-semibold">
+              Costo e IVA cargados desde Factura de Proveedor (IVA {{ line.invoiceMatch.taxPercent }}%)
+            </p>
+            <p class="mt-0.5 text-teal-900">
+              <template v-if="line.invoiceMatch.appliedUnitsPerPack > 1">
+                Prorrateo de Empaque Contenedor:
+                <strong>
+                  {{ formatCop(line.invoiceMatch.rawUnitCost) }} ÷
+                  {{ line.invoiceMatch.appliedUnitsPerPack }} =
+                  {{ formatCop(line.invoiceMatch.proratedUnitCost) }} / ud.
+                </strong>
+              </template>
+              <template v-else>
+                Costo unitario de factura:
+                <strong>{{ formatCop(line.invoiceMatch.proratedUnitCost) }}</strong>
+              </template>
+            </p>
           </div>
 
           <div
@@ -633,6 +661,30 @@ function actionLabel(action: SyncBatch['items'][number]['action']): string {
           </div>
 
           <PackagingRulePanel v-if="line.packagingRule" :line="line" />
+
+          <div
+            v-if="line.invoiceMatch"
+            :data-testid="`existing-invoice-match-${line.id}`"
+            class="rounded-md border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs text-teal-950"
+          >
+            <p class="font-semibold">
+              Costo e IVA desde Factura de Proveedor (IVA {{ line.invoiceMatch.taxPercent }}%)
+            </p>
+            <p class="mt-0.5 text-teal-900">
+              <template v-if="line.invoiceMatch.appliedUnitsPerPack > 1">
+                Prorrateo:
+                <strong>
+                  {{ formatCop(line.invoiceMatch.rawUnitCost) }} ÷
+                  {{ line.invoiceMatch.appliedUnitsPerPack }} =
+                  {{ formatCop(line.invoiceMatch.proratedUnitCost) }} / ud.
+                </strong>
+              </template>
+              <template v-else>
+                Costo unitario de factura:
+                <strong>{{ formatCop(line.invoiceMatch.proratedUnitCost) }}</strong>
+              </template>
+            </p>
+          </div>
 
           <WebSuggestionCard
             :line="line"

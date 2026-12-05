@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import {
+  ConfirmInvoiceLineMatchInputSchema,
   CreateIntakeSessionSchema,
   ExecuteSyncBatchInputSchema,
   IntakeSessionListResponseSchema,
@@ -8,6 +9,7 @@ import {
   PackagingRuleListResponseSchema,
   RetrySyncBatchInputSchema,
   ScanBarcodeSchema,
+  SupplierSkuMappingListResponseSchema,
   UpdateIntakeLineSchema,
   UpdateIntakeSessionSchema,
   type OrderIntakeSseEvent,
@@ -20,6 +22,7 @@ import { ApiError } from '../../core/http/error-handler.js'
 import { validate } from '../../core/http/validate.js'
 import type { IntakeWorker } from '../../core/queue/intake-worker.js'
 import type { DatabaseClient } from '../../db/client.js'
+import type { InvoiceService } from './invoice.service.js'
 import { createOrderIntakeRepository } from './order-intake.repository.js'
 import type { PackagingRulesService } from './packaging-rules.service.js'
 import type { SyncBatchService } from './sync-batch.service.js'
@@ -32,6 +35,7 @@ export interface OrderIntakeRoutesDeps {
   eventBus?: SessionEventBus
   syncBatchService?: SyncBatchService
   packagingRulesService?: PackagingRulesService
+  invoiceService?: InvoiceService
   sseHeartbeatIntervalMs?: number
 }
 
@@ -41,6 +45,7 @@ export function createOrderIntakeRoutes({
   eventBus = createSessionEventBus(),
   syncBatchService,
   packagingRulesService,
+  invoiceService,
   sseHeartbeatIntervalMs = DEFAULT_SSE_HEARTBEAT_INTERVAL_MS,
 }: OrderIntakeRoutesDeps) {
   const repository = createOrderIntakeRepository(dbClient)
@@ -56,6 +61,18 @@ export function createOrderIntakeRoutes({
       }
       const rules = packagingRulesService.listPackagingRules()
       const payload = PackagingRuleListResponseSchema.parse({ rules })
+      return c.json(payload, 200)
+    })
+    .get('/supplier-sku-mappings', (c) => {
+      if (!invoiceService) {
+        throw new ApiError(
+          503,
+          'SERVICE_UNAVAILABLE',
+          'El servicio de Factura de Proveedor no está disponible',
+        )
+      }
+      const mappings = invoiceService.listSupplierSkuMappings()
+      const payload = SupplierSkuMappingListResponseSchema.parse({ mappings })
       return c.json(payload, 200)
     })
     .get('/sessions', (c) => {
@@ -74,7 +91,8 @@ export function createOrderIntakeRoutes({
       if (!detail) {
         throw new ApiError(404, 'NOT_FOUND', 'Sesión de Ingreso no encontrada')
       }
-      return c.json(detail, 200)
+      const hydrated = invoiceService ? invoiceService.hydrateSessionDetail(detail) : detail
+      return c.json(hydrated, 200)
     })
     .get('/sessions/:id/events', (c) => {
       const sessionId = c.req.param('id')
@@ -163,10 +181,16 @@ export function createOrderIntakeRoutes({
       const sessionId = c.req.param('id')
       const { barcode } = c.req.valid('json')
       const result = repository.scanBarcode(sessionId, barcode)
+      const syncedLine = invoiceService
+        ? invoiceService.syncLineWithInvoice(sessionId, result.line.id)
+        : null
       if (result.isNew) {
         worker?.notify()
       }
-      return c.json(result, 200)
+      return c.json(
+        syncedLine ? { ...result, line: syncedLine } : result,
+        200,
+      )
     })
     .post('/sessions/:id/lines/:lineId/retry-lookup', (c) => {
       const sessionId = c.req.param('id')
@@ -197,7 +221,10 @@ export function createOrderIntakeRoutes({
         const lineId = c.req.param('lineId')
         const body = c.req.valid('json')
         const result = await packagingRulesService.linkPackagingRule(sessionId, lineId, body)
-        return c.json(result, 200)
+        const syncedLine = invoiceService
+          ? invoiceService.syncLineWithInvoice(sessionId, result.line.id)
+          : null
+        return c.json(syncedLine ? { ...result, line: syncedLine } : result, 200)
       },
     )
     .patch('/sessions/:id/lines/:lineId', validate('json', UpdateIntakeLineSchema), (c) => {
@@ -205,7 +232,10 @@ export function createOrderIntakeRoutes({
       const lineId = c.req.param('lineId')
       const body = c.req.valid('json')
       const updated = repository.updateLine(sessionId, lineId, body)
-      return c.json(updated, 200)
+      const hydrated = invoiceService
+        ? invoiceService.hydrateLineInvoiceMatch(sessionId, updated)
+        : updated
+      return c.json(hydrated, 200)
     })
     .delete('/sessions/:id/lines/:lineId', (c) => {
       const sessionId = c.req.param('id')
@@ -213,6 +243,69 @@ export function createOrderIntakeRoutes({
       const result = repository.deleteLine(sessionId, lineId)
       return c.json(result, 200)
     })
+    .post('/sessions/:id/invoice', async (c) => {
+      if (!invoiceService) {
+        throw new ApiError(
+          503,
+          'SERVICE_UNAVAILABLE',
+          'El servicio de Factura de Proveedor no está disponible',
+        )
+      }
+      const sessionId = c.req.param('id')
+      let formData: FormData
+      try {
+        formData = await c.req.formData()
+      } catch {
+        throw new ApiError(
+          400,
+          'VALIDATION_ERROR',
+          'Debes enviar la Factura de Proveedor en formato multipart/form-data con el campo "file"',
+        )
+      }
+
+      const fileEntry = formData.get('file')
+      if (!fileEntry || typeof fileEntry === 'string') {
+        throw new ApiError(
+          400,
+          'VALIDATION_ERROR',
+          'Falta el archivo de Factura de Proveedor en el campo "file"',
+        )
+      }
+
+      const arrayBuffer = await fileEntry.arrayBuffer()
+      if (arrayBuffer.byteLength === 0) {
+        throw new ApiError(
+          400,
+          'VALIDATION_ERROR',
+          'El archivo de Factura de Proveedor está vacío',
+        )
+      }
+
+      const invoice = invoiceService.uploadSupplierInvoice(sessionId, {
+        fileName: fileEntry.name || 'factura.xml',
+        mimeType: fileEntry.type || null,
+        buffer: new Uint8Array(arrayBuffer),
+      })
+      return c.json(invoice, 201)
+    })
+    .post(
+      '/sessions/:id/invoice/lines/:invoiceLineId/match',
+      validate('json', ConfirmInvoiceLineMatchInputSchema),
+      (c) => {
+        if (!invoiceService) {
+          throw new ApiError(
+            503,
+            'SERVICE_UNAVAILABLE',
+            'El servicio de Factura de Proveedor no está disponible',
+          )
+        }
+        const sessionId = c.req.param('id')
+        const invoiceLineId = c.req.param('invoiceLineId')
+        const body = c.req.valid('json')
+        const result = invoiceService.confirmInvoiceLineMatch(sessionId, invoiceLineId, body)
+        return c.json(result, 200)
+      },
+    )
     .post('/sessions/:id/sync', validate('json', ExecuteSyncBatchInputSchema), async (c) => {
       if (!syncBatchService) {
         throw new ApiError(

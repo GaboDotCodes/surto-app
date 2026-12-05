@@ -18,6 +18,7 @@ import { TavilyLookupAdapter } from './core/lookup/tavily-lookup.adapter.js'
 import { createIntakeWorker, type IntakeWorker } from './core/queue/intake-worker.js'
 import type { DatabaseClient } from './db/client.js'
 import { createHealthRoutes } from './modules/health/health.routes.js'
+import { createInvoiceService } from './modules/order-intake/invoice.service.js'
 import { createOrderIntakeRoutes } from './modules/order-intake/order-intake.routes.js'
 import { createPackagingRulesService } from './modules/order-intake/packaging-rules.service.js'
 import { createSyncBatchService } from './modules/order-intake/sync-batch.service.js'
@@ -126,6 +127,12 @@ export function createAppRuntime({
     worker: resolvedWorker,
   })
 
+  const invoiceService = createInvoiceService({
+    dbClient,
+    settingsService,
+    eventBus: resolvedEventBus,
+  })
+
   app.use('*', createRequestLogger(env.NODE_ENV !== 'test'))
   app.onError(errorHandler)
   app.notFound(notFoundHandler)
@@ -141,6 +148,7 @@ export function createAppRuntime({
         eventBus: resolvedEventBus,
         syncBatchService,
         packagingRulesService,
+        invoiceService,
         sseHeartbeatIntervalMs,
       }),
     )

@@ -412,9 +412,20 @@ export function createPackagingRulesService({
               draftPresentation: null,
               draftDescription: null,
               draftSalePrice: null,
-              draftUnitCost: snapshot.unitCost ?? currentLine.draftUnitCost,
-              draftTaxId: firstTaxId ?? currentLine.draftTaxId,
-              taxSource: firstTaxId ? 'alegra' : currentLine.taxSource,
+              draftUnitCost:
+                currentLine.taxSource === 'invoice'
+                  ? currentLine.draftUnitCost
+                  : (snapshot.unitCost ?? currentLine.draftUnitCost),
+              draftTaxId:
+                currentLine.taxSource === 'invoice'
+                  ? currentLine.draftTaxId
+                  : (firstTaxId ?? currentLine.draftTaxId),
+              taxSource:
+                currentLine.taxSource === 'invoice'
+                  ? 'invoice'
+                  : firstTaxId
+                    ? 'alegra'
+                    : currentLine.taxSource,
               webEnrichStatus: shouldEnqueueWeb ? 'pending' : 'idle',
               updatedAt: now,
             })

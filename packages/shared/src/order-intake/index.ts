@@ -1,4 +1,5 @@
 export * from './enrichment.js'
+export * from './invoice.js'
 export * from './packaging.js'
 export * from './schemas.js'
 export * from './sync.js'
