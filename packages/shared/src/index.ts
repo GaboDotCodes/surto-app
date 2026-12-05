@@ -1,4 +1,6 @@
 export * from './common/error.js'
 export * from './common/health.js'
 export * from './alegra/id.js'
+export * from './alegra/catalogs.js'
+export * from './settings/settings.js'
 export * from './addons/registry.js'

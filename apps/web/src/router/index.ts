@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory, type RouterHistory } from 'vue-router'
 import AppShellView from '@/features/shell/views/AppShellView.vue'
 import OrderIntakePlaceholderView from '@/features/order-intake/views/OrderIntakePlaceholderView.vue'
-import SettingsPlaceholderView from '@/features/settings/views/SettingsPlaceholderView.vue'
+import SettingsView from '@/features/settings/views/SettingsView.vue'
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
   return createRouter({
@@ -20,7 +20,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
           {
             path: 'settings',
             name: 'settings',
-            component: SettingsPlaceholderView,
+            component: SettingsView,
           },
         ],
       },
