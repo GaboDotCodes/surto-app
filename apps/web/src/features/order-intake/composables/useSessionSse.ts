@@ -33,6 +33,8 @@ export function useSessionSse(
           } else if (event.type === 'sync_progress') {
             latestSyncProgress.value = event
             cacheSync.applySyncProgress(event)
+          } else if (event.type === 'invoice_matched') {
+            cacheSync.applyInvoiceMatched(event.sessionId)
           }
         },
         onReconnect: () => {

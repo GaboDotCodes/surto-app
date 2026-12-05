@@ -339,6 +339,8 @@ describe('Seam 2 — Empaques Contenedores y Reglas de Empaque UI (Modo Asistido
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [boxLine1, boxLine2],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const mocks = setupLayer1Mocks(session)
@@ -443,6 +445,8 @@ describe('Seam 2 — Empaques Contenedores y Reglas de Empaque UI (Modo Asistido
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [unlinkedBox, existingSeal],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const mocks = setupLayer1Mocks(session)
@@ -530,6 +534,8 @@ describe('Seam 2 — Empaques Contenedores y Reglas de Empaque UI (Modo Asistido
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [line],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const mocks = setupLayer1Mocks(session)

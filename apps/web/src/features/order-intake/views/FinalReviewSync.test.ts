@@ -268,6 +268,8 @@ describe('Seam 2 — Revisión Final y Lote de Sincronización (Vue 3 4-Layer)',
         }),
       ],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const mocks = setupLayer1Mocks(session)
@@ -386,6 +388,8 @@ describe('Seam 2 — Revisión Final y Lote de Sincronización (Vue 3 4-Layer)',
         }),
       ],
       syncBatches: [ambiguousBatch],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const mocks = setupLayer1Mocks(session)
@@ -450,6 +454,8 @@ describe('Seam 2 — Revisión Final y Lote de Sincronización (Vue 3 4-Layer)',
         }),
       ],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const mocks = setupLayer1Mocks(session)

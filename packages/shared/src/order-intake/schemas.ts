@@ -7,6 +7,12 @@ import {
 } from '../alegra/catalogs.js'
 import { AlegraIdSchema } from '../alegra/id.js'
 import { DetectedPackHintSchema, WebSuggestionSchema } from './enrichment.js'
+import {
+  IntakeLineInvoiceMatchSchema,
+  InvoiceMatchCandidateSchema,
+  SupplierInvoiceSchema,
+  SupplierSkuMappingSchema,
+} from './invoice.js'
 import { PackagingRuleSchema } from './packaging.js'
 import { SyncBatchSchema } from './sync.js'
 
@@ -82,6 +88,7 @@ export const IntakeLineSchema = z.object({
   packagingRuleId: z.string().nullable(),
   packagingRule: PackagingRuleSchema.nullable().default(null),
   packScanCount: z.number().int().min(0),
+  invoiceMatch: IntakeLineInvoiceMatchSchema.nullable().optional(),
   syncStatus: SyncStatusSchema,
   syncError: z.string().nullable(),
   createdAt: z.string().min(1),
@@ -92,8 +99,17 @@ export type IntakeLine = z.infer<typeof IntakeLineSchema>
 export const IntakeSessionDetailSchema = IntakeSessionSummarySchema.extend({
   lines: z.array(IntakeLineSchema),
   syncBatches: z.array(SyncBatchSchema).default([]),
+  supplierInvoice: SupplierInvoiceSchema.nullable().default(null),
+  invoiceMatchSuggestions: z.record(z.string(), z.array(InvoiceMatchCandidateSchema)).default({}),
 })
 export type IntakeSessionDetail = z.infer<typeof IntakeSessionDetailSchema>
+
+export const ConfirmInvoiceLineMatchResponseSchema = z.object({
+  invoice: SupplierInvoiceSchema,
+  line: IntakeLineSchema,
+  savedMapping: SupplierSkuMappingSchema.nullable(),
+})
+export type ConfirmInvoiceLineMatchResponse = z.infer<typeof ConfirmInvoiceLineMatchResponseSchema>
 
 export const IntakeSessionListResponseSchema = z.object({
   sessions: z.array(IntakeSessionSummarySchema),

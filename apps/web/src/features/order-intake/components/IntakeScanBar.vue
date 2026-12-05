@@ -14,6 +14,7 @@ const {
   isAudioMuted,
   sseConnectionStatus,
   isUpdatingSession,
+  supplierInvoice,
   pendingReviewCount,
   toggleAudioMute,
   toggleEnrichExisting,
@@ -104,6 +105,23 @@ function onManualSubmit() {
             @click="openFinalReview"
           >
             Revisión Final ({{ pendingReviewCount }})
+          </BaseButton>
+
+          <BaseButton
+            data-testid="scan-bar-invoice-trigger-btn"
+            :variant="supplierInvoice ? 'secondary' : 'ghost'"
+            size="sm"
+            @click="openFinalReview"
+          >
+            <template v-if="supplierInvoice">
+              Factura: {{ supplierInvoice.invoiceNumber || supplierInvoice.fileName }}
+              <span v-if="supplierInvoice.reconciliation.hasDiscrepancies" class="ml-1 text-amber-700">
+                ({{ supplierInvoice.reconciliation.discrepancyCount }} alerta(s))
+              </span>
+            </template>
+            <template v-else>
+              Adjuntar Factura de Proveedor
+            </template>
           </BaseButton>
         </div>
 

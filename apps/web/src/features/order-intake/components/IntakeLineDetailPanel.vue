@@ -122,6 +122,31 @@ async function onSaveDraft() {
       <PackagingRulePanel :line="selectedLine" />
 
       <div
+        v-if="selectedLine.invoiceMatch"
+        data-testid="detail-invoice-match-card"
+        class="space-y-1 rounded-lg border border-teal-200 bg-teal-50/70 p-3 text-xs text-teal-950"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="font-semibold">Factura de Proveedor vinculada</p>
+          <BaseBadge tone="info">IVA {{ selectedLine.invoiceMatch.taxPercent }}%</BaseBadge>
+        </div>
+        <p class="text-teal-900">
+          <template v-if="selectedLine.invoiceMatch.appliedUnitsPerPack > 1">
+            Prorrateo de Empaque Contenedor:
+            <strong>
+              {{ formatCop(selectedLine.invoiceMatch.rawUnitCost) }} ÷
+              {{ selectedLine.invoiceMatch.appliedUnitsPerPack }} =
+              {{ formatCop(selectedLine.invoiceMatch.proratedUnitCost) }} / ud.
+            </strong>
+          </template>
+          <template v-else>
+            Costo unitario de factura:
+            <strong>{{ formatCop(selectedLine.invoiceMatch.proratedUnitCost) }}</strong>
+          </template>
+        </p>
+      </div>
+
+      <div
         v-if="selectedLine.alegraLookupStatus === 'error' && selectedLine.alegraLookupError"
         data-testid="detail-lookup-error-banner"
         class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900"

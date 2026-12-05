@@ -1,4 +1,5 @@
 import {
+  ConfirmInvoiceLineMatchResponseSchema,
   DeleteIntakeLineResponseSchema,
   IntakeLineSchema,
   IntakeSessionDetailSchema,
@@ -9,7 +10,11 @@ import {
   OrderIntakeSseEventSchema,
   PackagingRuleListResponseSchema,
   ScanBarcodeResponseSchema,
+  SupplierInvoiceSchema,
+  SupplierSkuMappingListResponseSchema,
   SyncBatchSchema,
+  type ConfirmInvoiceLineMatchInput,
+  type ConfirmInvoiceLineMatchResponse,
   type CreateIntakeSessionInput,
   type DeleteIntakeLineResponse,
   type ExecuteSyncBatchInput,
@@ -25,6 +30,8 @@ import {
   type ScanBarcodeInput,
   type ScanBarcodeResponse,
   type SseConnectionStatus,
+  type SupplierInvoice,
+  type SupplierSkuMappingListResponse,
   type SyncBatch,
   type UpdateIntakeLineInput,
   type UpdateIntakeSessionInput,
@@ -130,6 +137,41 @@ export async function linkPackagingRule(
 export async function listPackagingRules(): Promise<PackagingRuleListResponse> {
   const response = await httpClient.get<unknown>(`${BASE_PATH}/packaging-rules`)
   return PackagingRuleListResponseSchema.parse(response.data)
+}
+
+export async function uploadSupplierInvoice(
+  sessionId: string,
+  file: File,
+): Promise<SupplierInvoice> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await httpClient.post<unknown>(
+    `${BASE_PATH}/sessions/${sessionId}/invoice`,
+    formData,
+    {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    },
+  )
+  return SupplierInvoiceSchema.parse(response.data)
+}
+
+export async function confirmInvoiceLineMatch(
+  sessionId: string,
+  invoiceLineId: string,
+  input: ConfirmInvoiceLineMatchInput,
+): Promise<ConfirmInvoiceLineMatchResponse> {
+  const response = await httpClient.post<unknown>(
+    `${BASE_PATH}/sessions/${sessionId}/invoice/lines/${invoiceLineId}/match`,
+    input,
+  )
+  return ConfirmInvoiceLineMatchResponseSchema.parse(response.data)
+}
+
+export async function listSupplierSkuMappings(): Promise<SupplierSkuMappingListResponse> {
+  const response = await httpClient.get<unknown>(`${BASE_PATH}/supplier-sku-mappings`)
+  return SupplierSkuMappingListResponseSchema.parse(response.data)
 }
 
 export async function executeSyncBatch(

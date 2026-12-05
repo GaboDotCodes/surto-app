@@ -170,3 +170,70 @@ export const packagingRules = sqliteTable(
     index('packaging_rules_target_barcode_idx').on(table.targetBarcode),
   ],
 )
+
+export const supplierInvoices = sqliteTable(
+  'supplier_invoices',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => intakeSessions.id, { onDelete: 'cascade' }),
+    sourceType: text('source_type').notNull(),
+    fileName: text('file_name').notNull(),
+    supplierId: text('supplier_id'),
+    supplierName: text('supplier_name'),
+    invoiceNumber: text('invoice_number'),
+    issueDate: text('issue_date'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('supplier_invoices_session_unique').on(table.sessionId)],
+)
+
+export const supplierInvoiceLines = sqliteTable(
+  'supplier_invoice_lines',
+  {
+    id: text('id').primaryKey(),
+    invoiceId: text('invoice_id')
+      .notNull()
+      .references(() => supplierInvoices.id, { onDelete: 'cascade' }),
+    lineNumber: text('line_number'),
+    supplierSku: text('supplier_sku'),
+    gtin: text('gtin'),
+    description: text('description').notNull(),
+    invoicedQuantity: real('invoiced_quantity').notNull(),
+    unitCost: real('unit_cost').notNull(),
+    taxPercent: real('tax_percent').notNull().default(0),
+    matchedIntakeLineId: text('matched_intake_line_id').references(() => intakeLines.id, {
+      onDelete: 'set null',
+    }),
+    matchType: text('match_type').notNull().default('unmatched'),
+    proratedUnitCost: real('prorated_unit_cost'),
+    appliedUnitsPerPack: integer('applied_units_per_pack').notNull().default(1),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('supplier_invoice_lines_invoice_idx').on(table.invoiceId),
+    index('supplier_invoice_lines_matched_line_idx').on(table.matchedIntakeLineId),
+  ],
+)
+
+export const supplierSkuMappings = sqliteTable(
+  'supplier_sku_mappings',
+  {
+    id: text('id').primaryKey(),
+    supplierId: text('supplier_id').notNull(),
+    supplierSku: text('supplier_sku').notNull(),
+    barcode: text('barcode').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('supplier_sku_mappings_supplier_sku_unique').on(
+      table.supplierId,
+      table.supplierSku,
+    ),
+    index('supplier_sku_mappings_barcode_idx').on(table.barcode),
+  ],
+)

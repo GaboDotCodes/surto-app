@@ -90,6 +90,8 @@ function createFakeOrderIntakeBackend(initialSessions: IntakeSessionDetail[] = [
         updatedAt: now,
         lines: [],
         syncBatches: [],
+        supplierInvoice: null,
+        invoiceMatchSuggestions: {},
       }
       sessions.set(detail.id, structuredClone(detail))
       return structuredClone(detail)
@@ -361,6 +363,8 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
     const backend = createFakeOrderIntakeBackend([initialSession])
     const wrapper = mountOrderIntakeView()
@@ -422,6 +426,8 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [existingLine],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const backend = createFakeOrderIntakeBackend([initialSession])
@@ -482,6 +488,8 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [unsyncedLine, syncedLine],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const backend = createFakeOrderIntakeBackend([initialSession])
@@ -540,6 +548,8 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
         }),
       ],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
     const sessionB: IntakeSessionDetail = {
       id: 'session-b',
@@ -553,6 +563,8 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       updatedAt: '2026-12-05T11:00:00.000Z',
       lines: [],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const backend = createFakeOrderIntakeBackend([sessionA, sessionB])
@@ -607,6 +619,8 @@ describe('Seam 2 — Order Intake Feature (Vue 3 4-Layer + provide/inject + TanS
       updatedAt: '2026-12-05T12:00:00.000Z',
       lines: [],
       syncBatches: [],
+      supplierInvoice: null,
+      invoiceMatchSuggestions: {},
     }
 
     const backend = createFakeOrderIntakeBackend([initialSession])

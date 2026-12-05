@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AlegraItemSnapshotSchema,
   ApiErrorCodeSchema,
+  ConfirmInvoiceLineMatchInputSchema,
   CreateIntakeSessionSchema,
   DeleteIntakeLineResponseSchema,
   DetectedPackHintSchema,
@@ -13,6 +14,8 @@ import {
   IntakeSessionListResponseSchema,
   IntakeSessionStatusSchema,
   IntakeSessionSummarySchema,
+  InvoiceLineMatchTypeSchema,
+  InvoiceReconciliationStatusSchema,
   LookupStatusSchema,
   LinkPackagingRuleInputSchema,
   LinkPackagingRuleResponseSchema,
@@ -25,6 +28,9 @@ import {
   ScanBarcodeResponseSchema,
   ScanBarcodeSchema,
   SseConnectionStatusSchema,
+  SupplierInvoiceSchema,
+  SupplierInvoiceSourceTypeSchema,
+  SupplierSkuMappingSchema,
   SyncBatchItemActionSchema,
   SyncBatchItemSchema,
   SyncBatchItemStatusSchema,
@@ -590,5 +596,80 @@ describe('@surto/shared order-intake contracts', () => {
 
     const dismissPatch = UpdateIntakeLineSchema.parse({ dismissPackHint: true })
     expect(dismissPatch.dismissPackHint).toBe(true)
+  })
+
+  it('validates SupplierInvoiceSchema, ConfirmInvoiceLineMatchInputSchema, and SupplierSkuMappingSchema', () => {
+    expect(SupplierInvoiceSourceTypeSchema.options).toEqual(['xml', 'zip', 'pdf', 'image'])
+    expect(InvoiceLineMatchTypeSchema.options).toEqual([
+      'unmatched',
+      'exact',
+      'mapped',
+      'suggested',
+      'confirmed',
+    ])
+    expect(InvoiceReconciliationStatusSchema.options).toEqual([
+      'matched',
+      'shortage',
+      'excess',
+      'unmatched_invoice',
+      'unmatched_scan',
+    ])
+    expect(ApiErrorCodeSchema.options).toContain('AI_PROVIDER_REQUIRED')
+
+    const confirmInput = ConfirmInvoiceLineMatchInputSchema.parse({
+      intakeLineId: 'line-1',
+    })
+    expect(confirmInput.rememberMapping).toBe(true)
+
+    const invoice = SupplierInvoiceSchema.parse({
+      id: 'inv-1',
+      sessionId: 'sess-1',
+      sourceType: 'xml',
+      fileName: 'fe-001.xml',
+      supplierId: '800197268',
+      supplierName: 'COOPIDROGAS SAS',
+      invoiceNumber: 'FE-001',
+      issueDate: '2026-12-05',
+      lines: [
+        {
+          id: 'inv-line-1',
+          invoiceId: 'inv-1',
+          lineNumber: '1',
+          supplierSku: 'SKU-1',
+          gtin: '7702057010001',
+          description: 'Acetaminofén 500mg',
+          invoicedQuantity: 2,
+          unitCost: 18000,
+          taxPercent: 0,
+          matchedIntakeLineId: 'line-1',
+          matchType: 'exact',
+          proratedUnitCost: 1800,
+          appliedUnitsPerPack: 10,
+          reconciliationStatus: 'matched',
+          scannedComparableQuantity: 2,
+          quantityDifference: 0,
+        },
+      ],
+      reconciliation: {
+        totalInvoiceLines: 1,
+        matchedCount: 1,
+        discrepancyCount: 0,
+        unmatchedInvoiceLinesCount: 0,
+        hasDiscrepancies: false,
+      },
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+    })
+    expect(invoice.lines[0]?.proratedUnitCost).toBe(1800)
+
+    const mapping = SupplierSkuMappingSchema.parse({
+      id: 'map-1',
+      supplierId: '800197268',
+      supplierSku: 'SKU-1',
+      barcode: '7702057090001',
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+    })
+    expect(mapping.barcode).toBe('7702057090001')
   })
 })

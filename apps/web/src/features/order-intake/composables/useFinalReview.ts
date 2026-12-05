@@ -3,13 +3,17 @@ import type {
   ExecuteSyncBatchInput,
   IntakeLine,
   IntakeSessionDetail,
+  InvoiceMatchCandidate,
   OrderIntakeSyncProgressEvent,
+  SupplierInvoice,
   SyncBatch,
   UpdateIntakeLineInput,
 } from '@surto/shared'
 import {
+  useConfirmInvoiceLineMatchMutation,
   useExecuteSyncBatchMutation,
   useRetrySyncBatchMutation,
+  useUploadSupplierInvoiceMutation,
 } from '@/queries/useOrderIntakeQueries'
 import { useAlegraCatalogsQuery, useOperationalSettingsQuery } from '@/queries/useSettingsQueries'
 
@@ -41,6 +45,11 @@ export interface FinalReviewSlice {
   errorLines: ComputedRef<IntakeLine[]>
   syncedLines: ComputedRef<IntakeLine[]>
   syncBatches: ComputedRef<SyncBatch[]>
+  supplierInvoice: ComputedRef<SupplierInvoice | null>
+  invoiceMatchSuggestions: ComputedRef<Record<string, InvoiceMatchCandidate[]>>
+  isUploadingInvoice: ComputedRef<boolean>
+  invoiceUploadError: Ref<string | null>
+  matchingInvoiceLineId: Ref<string | null>
   pendingReviewCount: ComputedRef<number>
   selectedSyncLineIds: Ref<string[]>
   confirmedReactivateLineIds: Ref<string[]>
@@ -59,6 +68,13 @@ export interface FinalReviewSlice {
   selectLineTax: (lineId: string, taxId: string | null) => Promise<void>
   executeSync: () => Promise<void>
   retrySyncBatch: (batchId: string) => Promise<void>
+  uploadSupplierInvoice: (file: File) => Promise<void>
+  confirmInvoiceLineMatch: (
+    invoiceLineId: string,
+    intakeLineId: string,
+    options?: { rememberMapping?: boolean; prorateByPack?: boolean },
+  ) => Promise<void>
+  dismissInvoiceUploadError: () => void
   dismissSyncFeedback: () => void
 }
 
@@ -77,6 +93,8 @@ export function useFinalReview({
   const confirmedAmbiguousBatchIds = ref<string[]>([])
   const retryingBatchId = ref<string | null>(null)
   const syncFeedbackMessage = ref<string | null>(null)
+  const invoiceUploadError = ref<string | null>(null)
+  const matchingInvoiceLineId = ref<string | null>(null)
 
   const isReviewOpen = computed(() => activeView.value === 'final_review')
   const settingsQuery = useOperationalSettingsQuery(isReviewOpen)
@@ -84,6 +102,8 @@ export function useFinalReview({
 
   const executeSyncMutation = useExecuteSyncBatchMutation()
   const retrySyncMutation = useRetrySyncBatchMutation()
+  const uploadInvoiceMutation = useUploadSupplierInvoiceMutation()
+  const confirmInvoiceMatchMutation = useConfirmInvoiceLineMatchMutation()
 
   // Reset per-session selections when switching sessions
   watch(
@@ -93,6 +113,8 @@ export function useFinalReview({
       confirmedReactivateLineIds.value = []
       confirmedAmbiguousBatchIds.value = []
       syncFeedbackMessage.value = null
+      invoiceUploadError.value = null
+      matchingInvoiceLineId.value = null
     },
   )
 
@@ -173,6 +195,14 @@ export function useFinalReview({
   )
 
   const syncBatches = computed<SyncBatch[]>(() => activeSession.value?.syncBatches ?? [])
+
+  const supplierInvoice = computed<SupplierInvoice | null>(
+    () => activeSession.value?.supplierInvoice ?? null,
+  )
+
+  const invoiceMatchSuggestions = computed<Record<string, InvoiceMatchCandidate[]>>(
+    () => activeSession.value?.invoiceMatchSuggestions ?? {},
+  )
 
   const pendingReviewCount = computed(() => {
     const actionableIds = new Set<string>()
@@ -319,6 +349,64 @@ export function useFinalReview({
     }
   }
 
+  const uploadSupplierInvoice = async (file: File) => {
+    const session = activeSession.value
+    if (!session || isSessionReadonly.value) return
+
+    invoiceUploadError.value = null
+    errorMessage.value = null
+    try {
+      await uploadInvoiceMutation.mutateAsync({
+        sessionId: session.id,
+        file,
+      })
+    } catch (err) {
+      invoiceUploadError.value = extractApiErrorMessage(
+        err,
+        'No se pudo procesar la Factura de Proveedor',
+      )
+      playErrorAudio()
+    }
+  }
+
+  const confirmInvoiceLineMatch = async (
+    invoiceLineId: string,
+    intakeLineId: string,
+    options: { rememberMapping?: boolean; prorateByPack?: boolean } = {},
+  ) => {
+    const session = activeSession.value
+    if (!session || isSessionReadonly.value) return
+
+    invoiceUploadError.value = null
+    errorMessage.value = null
+    matchingInvoiceLineId.value = invoiceLineId
+    try {
+      await confirmInvoiceMatchMutation.mutateAsync({
+        sessionId: session.id,
+        invoiceLineId,
+        input: {
+          intakeLineId,
+          rememberMapping: options.rememberMapping ?? true,
+          ...(options.prorateByPack !== undefined ? { prorateByPack: options.prorateByPack } : {}),
+        },
+      })
+    } catch (err) {
+      invoiceUploadError.value = extractApiErrorMessage(
+        err,
+        'No se pudo confirmar el cruce con la Línea de Factura',
+      )
+      playErrorAudio()
+    } finally {
+      if (matchingInvoiceLineId.value === invoiceLineId) {
+        matchingInvoiceLineId.value = null
+      }
+    }
+  }
+
+  const dismissInvoiceUploadError = () => {
+    invoiceUploadError.value = null
+  }
+
   const dismissSyncFeedback = () => {
     syncFeedbackMessage.value = null
   }
@@ -333,6 +421,11 @@ export function useFinalReview({
     errorLines,
     syncedLines,
     syncBatches,
+    supplierInvoice,
+    invoiceMatchSuggestions,
+    isUploadingInvoice: computed(() => uploadInvoiceMutation.isPending.value),
+    invoiceUploadError,
+    matchingInvoiceLineId,
     pendingReviewCount,
     selectedSyncLineIds,
     confirmedReactivateLineIds,
@@ -351,6 +444,9 @@ export function useFinalReview({
     selectLineTax,
     executeSync,
     retrySyncBatch,
+    uploadSupplierInvoice,
+    confirmInvoiceLineMatch,
+    dismissInvoiceUploadError,
     dismissSyncFeedback,
   }
 }

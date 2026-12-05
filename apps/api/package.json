@@ -18,6 +18,8 @@
     "better-sqlite3": "^12.2.0",
     "dotenv": "^16.4.7",
     "drizzle-orm": "^0.41.0",
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "^0.8.3",
     "hono": "^4.7.6",
     "zod": "^3.24.2"
   },
