@@ -1,0 +1,147 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import BaseBadge from '@/components/atoms/BaseBadge.vue'
+import BaseButton from '@/components/atoms/BaseButton.vue'
+import BaseCard from '@/components/atoms/BaseCard.vue'
+import { useOrderIntakeContext } from '../context/orderIntakeContext'
+
+const {
+  activeSession,
+  isSessionReadonly,
+  pendingScanCount,
+  lastScanFeedback,
+  errorMessage,
+  isAudioMuted,
+  isUpdatingSession,
+  toggleAudioMute,
+  setMode,
+  submitScan,
+  dismissError,
+} = useOrderIntakeContext()
+
+const manualBarcode = ref('')
+
+function onManualSubmit() {
+  const code = manualBarcode.value.trim()
+  if (!code) return
+  manualBarcode.value = ''
+  submitScan(code)
+}
+</script>
+
+<template>
+  <BaseCard v-if="activeSession">
+    <div class="space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <div
+            class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+            role="group"
+            aria-label="Modo de operación"
+          >
+            <button
+              data-testid="mode-assisted-btn"
+              type="button"
+              :disabled="isUpdatingSession"
+              class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
+              :class="
+                activeSession.mode === 'assisted'
+                  ? 'bg-white text-teal-800 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              "
+              @click="setMode('assisted')"
+            >
+              Modo Asistido
+            </button>
+            <button
+              data-testid="mode-auto-btn"
+              type="button"
+              :disabled="isUpdatingSession"
+              class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
+              :class="
+                activeSession.mode === 'auto'
+                  ? 'bg-white text-teal-800 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              "
+              @click="setMode('auto')"
+            >
+              Modo Auto
+            </button>
+          </div>
+
+          <BaseButton
+            data-testid="audio-mute-btn"
+            variant="secondary"
+            size="sm"
+            @click="toggleAudioMute"
+          >
+            {{ isAudioMuted ? 'Audio silenciado' : 'Audio activo' }}
+          </BaseButton>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <BaseBadge :tone="isSessionReadonly ? 'neutral' : 'info'">
+            {{
+              isSessionReadonly
+                ? 'Captura pausada (sesión finalizada)'
+                : 'Pistola lista · Captura global activa'
+            }}
+          </BaseBadge>
+          <BaseBadge v-if="pendingScanCount > 0" tone="warning">
+            Cola de escaneo: {{ pendingScanCount }}
+          </BaseBadge>
+          <span class="font-medium text-slate-600">
+            {{ activeSession.lineCount }} líneas · {{ activeSession.totalUnits }} unidades
+          </span>
+        </div>
+      </div>
+
+      <form class="flex flex-col gap-2 sm:flex-row" @submit.prevent="onManualSubmit">
+        <input
+          v-model="manualBarcode"
+          data-testid="manual-barcode-input"
+          type="text"
+          :disabled="isSessionReadonly"
+          placeholder="Escanea con pistola en cualquier momento o digita un código de barras y presiona Enter"
+          class="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 disabled:cursor-not-allowed disabled:bg-slate-100"
+        />
+        <BaseButton
+          data-testid="manual-scan-submit-btn"
+          type="submit"
+          variant="primary"
+          :disabled="isSessionReadonly"
+        >
+          Registrar código
+        </BaseButton>
+      </form>
+
+      <div
+        v-if="lastScanFeedback"
+        data-testid="scan-feedback-banner"
+        class="rounded-lg border px-3 py-2 text-xs font-medium"
+        :class="{
+          'border-emerald-200 bg-emerald-50 text-emerald-900': lastScanFeedback.type === 'new',
+          'border-teal-200 bg-teal-50 text-teal-900': lastScanFeedback.type === 'repeat',
+          'border-rose-200 bg-rose-50 text-rose-900': lastScanFeedback.type === 'error',
+        }"
+      >
+        {{ lastScanFeedback.message }}
+      </div>
+
+      <div
+        v-if="errorMessage && errorMessage !== lastScanFeedback?.message"
+        data-testid="order-intake-error-banner"
+        class="flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900"
+      >
+        <span>{{ errorMessage }}</span>
+        <button
+          type="button"
+          class="font-semibold text-rose-700 hover:underline"
+          @click="dismissError"
+        >
+          Cerrar
+        </button>
+      </div>
+    </div>
+  </BaseCard>
+</template>

@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouterHistory } from 'vue-router'
 import AppShellView from '@/features/shell/views/AppShellView.vue'
-import OrderIntakePlaceholderView from '@/features/order-intake/views/OrderIntakePlaceholderView.vue'
+import OrderIntakeView from '@/features/order-intake/views/OrderIntakeView.vue'
 import SettingsView from '@/features/settings/views/SettingsView.vue'
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
@@ -15,7 +15,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
           {
             path: 'addons/order-intake',
             name: 'order-intake',
-            component: OrderIntakePlaceholderView,
+            component: OrderIntakeView,
           },
           {
             path: 'settings',

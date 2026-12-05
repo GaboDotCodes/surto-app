@@ -6,6 +6,7 @@ import { errorHandler, notFoundHandler } from './core/http/error-handler.js'
 import { createRequestLogger } from './core/http/request-logger.js'
 import type { DatabaseClient } from './db/client.js'
 import { createHealthRoutes } from './modules/health/health.routes.js'
+import { createOrderIntakeRoutes } from './modules/order-intake/order-intake.routes.js'
 import { createSettingsRepository } from './modules/settings/settings.repository.js'
 import { createSettingsRoutes } from './modules/settings/settings.routes.js'
 import { createSettingsService } from './modules/settings/settings.service.js'
@@ -44,6 +45,7 @@ export function createApp({ dbClient, env, alegraPort, version = '0.1.0' }: AppD
   const routes = app
     .route('/api/health', createHealthRoutes({ dbClient, version }))
     .route('/api/settings', createSettingsRoutes({ settingsService }))
+    .route('/api/addons/order-intake', createOrderIntakeRoutes({ dbClient }))
 
   return routes
 }
